@@ -20,6 +20,7 @@ type TimelineGroupAlbumProps = {
   albumIndex: number
   mediaState: TimelineGalleryState
   dispatchMedia: Dispatch<TimelineGalleryAction>
+  sidebarOwner: symbol
 }
 
 const TimelineGroupAlbum = ({
@@ -27,6 +28,7 @@ const TimelineGroupAlbum = ({
   albumIndex,
   mediaState,
   dispatchMedia,
+  sidebarOwner,
 }: TimelineGroupAlbumProps) => {
   const {
     media,
@@ -51,7 +53,7 @@ const TimelineGroupAlbum = ({
             media: index,
           },
         })
-        updateSidebar(<MediaSidebar media={media} />)
+        updateSidebar(<MediaSidebar media={media} />, sidebarOwner)
       }}
       clickPresent={() => {
         openTimelinePresentMode({
