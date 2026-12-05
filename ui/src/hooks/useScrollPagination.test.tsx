@@ -1,6 +1,15 @@
 import { vi, describe, test, expect, beforeEach, afterEach, beforeAll, afterAll } from 'vitest'
 import { renderHook, act, waitFor } from '@testing-library/react'
+import { ApolloClient, ApolloLink, gql } from '@apollo/client'
+import { ApolloProvider, useQuery } from '@apollo/client/react'
+import { Observable, type Subscriber } from 'rxjs'
+import type { ReactNode } from 'react'
 import useScrollPagination from './useScrollPagination'
+import {
+    createMemoryCache,
+    notificationLink,
+    paginationCancellationLink,
+} from '../apolloClient'
 
 // ─── IntersectionObserver mock ────────────────────────────────────────────────
 
@@ -256,7 +265,9 @@ describe('useScrollPagination', () => {
                 triggerIntersection([{ isIntersecting: true }])
             })
 
-            expect(fetchMore).toHaveBeenCalledWith({ variables: { offset: 3 } })
+            expect(fetchMore).toHaveBeenCalledWith(
+                expect.objectContaining({ variables: { offset: 3 } }),
+            )
         })
 
         test('uses offset 0 when data is undefined', async () => {
@@ -277,7 +288,9 @@ describe('useScrollPagination', () => {
                 triggerIntersection([{ isIntersecting: true }])
             })
 
-            expect(fetchMore).toHaveBeenCalledWith({ variables: { offset: 0 } })
+            expect(fetchMore).toHaveBeenCalledWith(
+                expect.objectContaining({ variables: { offset: 0 } }),
+            )
         })
 
         test('does NOT call fetchMore when no entry is intersecting', () => {
@@ -404,7 +417,9 @@ describe('useScrollPagination', () => {
                 triggerIntersection([{ isIntersecting: true }])
             })
 
-            expect(fetchMore).toHaveBeenCalledWith({ variables: { offset: 2 } })
+            expect(fetchMore).toHaveBeenCalledWith(
+                expect.objectContaining({ variables: { offset: 2 } }),
+            )
 
             await waitFor(() => {
                 expect(result.current.finished).toBe(true)
@@ -592,9 +607,9 @@ describe('useScrollPagination', () => {
             await act(async () => {
                 triggerIntersection([{ isIntersecting: true }])
             })
-            expect(fetchMore).toHaveBeenNthCalledWith(2, {
-                variables: { offset: 2 },
-            })
+            expect(fetchMore).toHaveBeenNthCalledWith(2,
+                expect.objectContaining({ variables: { offset: 2 } }),
+            )
         })
 
         test('a short cached list remains finished after the key changes', async () => {
@@ -999,4 +1014,289 @@ describe('useScrollPagination', () => {
             errorSpy.mockRestore()
         }
     })
+
+    test('aborts the old session on a key change and the current session on unmount', () => {
+        const signals: AbortSignal[] = []
+        const fetchMore = vi.fn((args: {
+            variables: { offset: number }
+            context: {
+                queryDeduplication: false
+                scrollPaginationSignal: AbortSignal
+            }
+        }) => {
+            expect(args.context.queryDeduplication).toBe(false)
+            signals.push(args.context.scrollPaginationSignal)
+            return new Promise<ReturnType<typeof makeResult>>(() => { })
+        })
+
+        const { result, rerender, unmount } = renderHook(
+            (props: { key: string }) =>
+                useScrollPagination({
+                    loading: false,
+                    data: { items: ['a', 'b'] },
+                    fetchMore,
+                    getItems,
+                    pageSize: 2,
+                    paginationKey: props.key,
+                }),
+            { initialProps: { key: 'a' } },
+        )
+
+        act(() => {
+            result.current.containerElem(document.createElement('div'))
+            triggerIntersection([{ isIntersecting: true }])
+        })
+
+        expect(signals).toHaveLength(1)
+        expect(signals[0].aborted).toBe(false)
+
+        rerender({ key: 'b' })
+
+        expect(signals[0].aborted).toBe(true)
+
+        act(() => {
+            triggerIntersection([{ isIntersecting: true }])
+        })
+
+        expect(signals).toHaveLength(2)
+        expect(signals[1]).not.toBe(signals[0])
+        expect(signals[1].aborted).toBe(false)
+
+        unmount()
+
+        expect(signals[1].aborted).toBe(true)
+    })
+})
+
+test('obsolete page responses cannot update the production cache', async () => {
+    type Media = {
+        __typename: 'Media'
+        id: string
+        title: string
+    }
+
+    type Data = {
+        myTimeline: Media[]
+    }
+
+    type Variables = {
+        onlyFavorites: boolean
+        fromDate: string | null
+        limit: number
+        offset: number
+    }
+
+    type PendingRequest = {
+        variables: Record<string, unknown>
+        subscriber: Subscriber<ApolloLink.Result>
+        cancelled: boolean
+    }
+
+    const query = gql`
+    query PaginationRace(
+      $onlyFavorites: Boolean
+      $fromDate: Time
+      $limit: Int
+      $offset: Int
+    ) {
+      myTimeline(
+        onlyFavorites: $onlyFavorites
+        fromDate: $fromDate
+        paginate: { limit: $limit, offset: $offset }
+      ) {
+        id
+        title
+      }
+    }
+  `
+
+    const media = (id: string, title: string): Media => ({
+        __typename: 'Media',
+        id,
+        title,
+    })
+
+    const variablesA: Variables = {
+        onlyFavorites: false,
+        fromDate: null,
+        limit: 2,
+        offset: 0,
+    }
+    const variablesB: Variables = {
+        ...variablesA,
+        onlyFavorites: true,
+    }
+
+    const cache = createMemoryCache()
+    cache.writeQuery<Data, Variables>({
+        query,
+        variables: variablesA,
+        data: {
+            myTimeline: [media('shared', 'current'), media('a1', 'A1')],
+        },
+    })
+    cache.writeQuery<Data, Variables>({
+        query,
+        variables: variablesB,
+        data: {
+            myTimeline: [media('shared', 'current'), media('b1', 'B1')],
+        },
+    })
+
+    const requests: PendingRequest[] = []
+    const transport = new ApolloLink(operation =>
+        new Observable<ApolloLink.Result>(subscriber => {
+            const request: PendingRequest = {
+                variables: operation.variables,
+                subscriber,
+                cancelled: false,
+            }
+            requests.push(request)
+
+            return () => {
+                request.cancelled = true
+            }
+        }),
+    )
+
+    const client = new ApolloClient({
+        cache,
+        link: ApolloLink.from([
+            notificationLink,
+            paginationCancellationLink,
+            transport,
+        ]),
+    })
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+        <ApolloProvider client={client}>{children}</ApolloProvider>
+    )
+
+    const getRaceItems = (data: Data) => data.myTimeline
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => { })
+
+    const { result, rerender, unmount } = renderHook(
+        ({ onlyFavorites }: { onlyFavorites: boolean }) => {
+            const variables = onlyFavorites ? variablesB : variablesA
+            const queryResult = useQuery<Data, Variables>(query, {
+                variables,
+                notifyOnNetworkStatusChange: false,
+            })
+            const pagination = useScrollPagination<Data>({
+                loading: queryResult.loading,
+                data: queryResult.data,
+                fetchMore: queryResult.fetchMore,
+                getItems: getRaceItems,
+                pageSize: 2,
+                paginationKey: String(onlyFavorites),
+            })
+
+            return { queryResult, pagination }
+        },
+        {
+            initialProps: { onlyFavorites: false },
+            wrapper,
+        },
+    )
+
+    try {
+        await waitFor(() => {
+            expect(result.current.queryResult.data?.myTimeline[1].id).toBe('a1')
+        })
+
+        act(() => {
+            result.current.pagination.containerElem(document.createElement('div'))
+            triggerIntersection([{ isIntersecting: true }])
+        })
+        await waitFor(() => expect(requests).toHaveLength(1))
+        expect(requests[0].variables.offset).toBe(2)
+
+        rerender({ onlyFavorites: true })
+        await waitFor(() => {
+            expect(result.current.queryResult.data?.myTimeline[1].id).toBe('b1')
+            expect(requests[0].cancelled).toBe(true)
+        })
+
+        act(() => {
+            triggerIntersection([{ isIntersecting: true }])
+        })
+        await waitFor(() => expect(requests).toHaveLength(2))
+
+        rerender({ onlyFavorites: false })
+        await waitFor(() => {
+            expect(result.current.queryResult.data?.myTimeline[1].id).toBe('a1')
+            expect(requests[1].cancelled).toBe(true)
+        })
+
+        act(() => {
+            triggerIntersection([{ isIntersecting: true }])
+        })
+        await waitFor(() => expect(requests).toHaveLength(3))
+
+        // Deliver the current page first.
+        await act(async () => {
+            requests[2].subscriber.next({
+                data: { myTimeline: [media('a2', 'A2')] },
+            })
+            requests[2].subscriber.complete()
+        })
+
+        await waitFor(() => {
+            expect(
+                cache.readQuery<Data, Variables>({ query, variables: variablesA })
+                    ?.myTimeline.map(item => item.id),
+            ).toEqual(['shared', 'a1', 'a2'])
+        })
+
+        // These old sources try to deliver after cancellation.
+        await act(async () => {
+            requests[0].subscriber.next({
+                data: {
+                    myTimeline: [
+                        media('shared', 'stale A'),
+                        media('stale-a', 'stale A'),
+                    ],
+                },
+            })
+            requests[0].subscriber.complete()
+
+            requests[1].subscriber.next({
+                data: {
+                    myTimeline: [
+                        media('shared', 'stale B'),
+                        media('stale-b', 'stale B'),
+                    ],
+                },
+            })
+            requests[1].subscriber.complete()
+        })
+
+        const cachedA = cache.readQuery<Data, Variables>({
+            query,
+            variables: variablesA,
+        })
+        const cachedB = cache.readQuery<Data, Variables>({
+            query,
+            variables: variablesB,
+        })
+
+        expect(cachedA?.myTimeline.map(item => item.id)).toEqual([
+            'shared',
+            'a1',
+            'a2',
+        ])
+        expect(cachedB?.myTimeline.map(item => item.id)).toEqual([
+            'shared',
+            'b1',
+        ])
+        expect(cachedA?.myTimeline[0].title).toBe('current')
+        expect(cachedB?.myTimeline[0].title).toBe('current')
+        expect(cache.extract()['Media:stale-a']).toBeUndefined()
+        expect(cache.extract()['Media:stale-b']).toBeUndefined()
+        expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+        unmount()
+        client.stop()
+        errorSpy.mockRestore()
+    }
 })

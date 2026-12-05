@@ -7,18 +7,19 @@ import {
   FieldMergeFunction,
   Reference,
 } from '@apollo/client'
-import type { GraphQLError } from 'graphql'
-import { Kind, OperationTypeNode } from 'graphql'
 import { getMainDefinition } from '@apollo/client/utilities'
 import { ErrorLink } from '@apollo/client/link/error'
+import { GraphQLWsLink } from '@apollo/client/link/subscriptions'
 import { CombinedGraphQLErrors } from '@apollo/client/errors'
+import type { GraphQLError } from 'graphql'
+import { Kind, OperationTypeNode } from 'graphql'
+import { createClient } from 'graphql-ws'
 import i18n from 'i18next'
 import urlJoin from 'url-join'
+import { EMPTY, fromEvent, takeUntil } from 'rxjs'
 import { authToken, clearTokenCookie, getLogoutState } from './helpers/authentication'
 import { globalMessageHandler } from './components/messages/globalMessageHandler'
 import { NotificationType } from './__generated__/globalTypes'
-import { GraphQLWsLink } from '@apollo/client/link/subscriptions'
-import { createClient } from 'graphql-ws'
 
 export const API_ENDPOINT = import.meta.env.REACT_APP_API_ENDPOINT
   ? import.meta.env.REACT_APP_API_ENDPOINT
@@ -515,6 +516,18 @@ export const notificationLink = ApolloLink.from([
   linkError,
 ])
 
+// Cancel a pagination request before Apollo can write its result to the cache.
+export const paginationCancellationLink = new ApolloLink((operation, forward) => {
+  const signal = operation.getContext().scrollPaginationSignal as
+    | AbortSignal
+    | undefined
+
+  if (!signal) return forward(operation)
+  if (signal.aborted) return EMPTY
+
+  return forward(operation).pipe(takeUntil(fromEvent(signal, 'abort')))
+})
+
 // Mirrors Apollo Client's internal KeySpecifier type (not publicly exported in v3)
 type KeySpecifier = ReadonlyArray<string | KeySpecifier>
 type PaginateCacheType = {
@@ -573,10 +586,8 @@ export const paginateCache = (keyArgs: KeySpecifier): PaginateCacheType => ({
   },
 })
 
-const memoryCache = new InMemoryCache({
+export const createMemoryCache = () => new InMemoryCache({
   typePolicies: {
-    // There only exists one global instance of SiteInfo,
-    // therefore, it can always be merged
     SiteInfo: {
       merge: true,
     },
@@ -603,8 +614,12 @@ const memoryCache = new InMemoryCache({
 })
 
 const client = new ApolloClient({
-  link: ApolloLink.from([notificationLink, link]),
-  cache: memoryCache,
+  link: ApolloLink.from([
+    notificationLink,
+    paginationCancellationLink,
+    link,
+  ]),
+  cache: createMemoryCache(),
 })
 
 export default client

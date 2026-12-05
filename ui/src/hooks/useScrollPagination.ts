@@ -5,6 +5,10 @@ interface ScrollPaginationArgs<D> {
   data: D | undefined
   fetchMore: (args: {
     variables: { offset: number }
+    context: {
+      queryDeduplication: false
+      scrollPaginationSignal: AbortSignal
+    }
   }) => Promise<{ data: D }>
   getItems: (data: D) => unknown[]
   pageSize?: number
@@ -30,6 +34,7 @@ type PaginationState = {
 type PaginationSession = {
   key: string
   inFlight: boolean
+  controller: AbortController
 }
 
 const useScrollPagination = <D>({
@@ -90,6 +95,7 @@ const useScrollPagination = <D>({
     const currentSession: PaginationSession = {
       key: paginationKey,
       inFlight: false,
+      controller: new AbortController(),
     }
     session.current = currentSession
 
@@ -98,6 +104,7 @@ const useScrollPagination = <D>({
         session.current = null
       }
 
+      currentSession.controller.abort()
       observer.current?.disconnect()
       observer.current = null
     }
@@ -158,6 +165,10 @@ const useScrollPagination = <D>({
         try {
           const result = await fetchMore({
             variables: { offset: itemCount },
+            context: {
+              queryDeduplication: false,
+              scrollPaginationSignal: currentSession.controller.signal,
+            },
           })
 
           if (session.current !== currentSession) return
