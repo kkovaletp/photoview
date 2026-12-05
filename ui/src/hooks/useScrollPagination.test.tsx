@@ -696,4 +696,128 @@ describe('useScrollPagination', () => {
             })
         })
     })
+
+    test('does not restore finished state after an A-to-B-to-A switch', async () => {
+        const fetchMore = vi.fn().mockResolvedValue(makeResult([]))
+        const data = { items: ['1', '2'] }
+
+        const { result, rerender } = renderHook(
+            (props: { key: string }) =>
+                useScrollPagination({
+                    loading: false,
+                    data,
+                    fetchMore,
+                    getItems,
+                    pageSize: 2,
+                    paginationKey: props.key,
+                }),
+            { initialProps: { key: 'a' } },
+        )
+
+        act(() => {
+            result.current.containerElem(document.createElement('div'))
+        })
+        await act(async () => {
+            triggerIntersection([{ isIntersecting: true }])
+        })
+        await waitFor(() => expect(result.current.finished).toBe(true))
+
+        // Do not start a request for B before switching back.
+        rerender({ key: 'b' })
+        expect(result.current.finished).toBe(false)
+
+        rerender({ key: 'a' })
+        expect(result.current.finished).toBe(false)
+
+        await act(async () => {
+            triggerIntersection([{ isIntersecting: true }])
+        })
+        expect(fetchMore).toHaveBeenCalledTimes(2)
+    })
+
+    test('tracks a request started after the pagination key changes', async () => {
+        let resolveFetchMore!: (value: ReturnType<typeof makeResult>) => void
+        const fetchMore = vi.fn(
+            () =>
+                new Promise<ReturnType<typeof makeResult>>(resolve => {
+                    resolveFetchMore = resolve
+                }),
+        )
+
+        const { result, rerender } = renderHook(
+            (props: { key: string }) =>
+                useScrollPagination({
+                    loading: false,
+                    data: { items: ['1', '2'] },
+                    fetchMore,
+                    getItems,
+                    pageSize: 2,
+                    paginationKey: props.key,
+                }),
+            { initialProps: { key: 'a' } },
+        )
+
+        act(() => {
+            result.current.containerElem(document.createElement('div'))
+        })
+        rerender({ key: 'b' })
+
+        act(() => {
+            triggerIntersection([{ isIntersecting: true }])
+        })
+        expect(fetchMore).toHaveBeenCalledTimes(1)
+        expect(result.current.loadingMore).toBe(true)
+
+        await act(async () => {
+            resolveFetchMore(makeResult([]))
+        })
+        await waitFor(() => {
+            expect(result.current.loadingMore).toBe(false)
+            expect(result.current.finished).toBe(true)
+        })
+    })
+
+    test('resets finished after an in-flight request ends during a top-level load', async () => {
+        let resolveFetchMore!: (value: ReturnType<typeof makeResult>) => void
+        const fetchMore = vi.fn(
+            () =>
+                new Promise<ReturnType<typeof makeResult>>(resolve => {
+                    resolveFetchMore = resolve
+                }),
+        )
+
+        const { result, rerender } = renderHook(
+            (props: { loading: boolean }) =>
+                useScrollPagination({
+                    loading: props.loading,
+                    data: { items: ['1', '2'] },
+                    fetchMore,
+                    getItems,
+                    pageSize: 2,
+                }),
+            { initialProps: { loading: false } },
+        )
+
+        act(() => {
+            result.current.containerElem(document.createElement('div'))
+        })
+        act(() => {
+            triggerIntersection([{ isIntersecting: true }])
+        })
+        expect(result.current.loadingMore).toBe(true)
+
+        rerender({ loading: true })
+        expect(result.current.loadingMore).toBe(true)
+
+        await act(async () => {
+            resolveFetchMore(makeResult([]))
+        })
+        await waitFor(() => {
+            expect(result.current.loadingMore).toBe(false)
+            expect(result.current.finished).toBe(false)
+        })
+
+        rerender({ loading: false })
+        expect(result.current.finished).toBe(false)
+    })
 })

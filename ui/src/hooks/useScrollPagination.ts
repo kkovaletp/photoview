@@ -53,6 +53,23 @@ const useScrollPagination = <D>({
     loadingMore: false,
   }))
 
+  if (paginationState.key !== paginationKey) {
+    setPaginationState({
+      key: paginationKey,
+      finished: false,
+      loadingMore: false,
+    })
+  } else if (
+    loading &&
+    !paginationState.loadingMore &&
+    paginationState.finished
+  ) {
+    setPaginationState({
+      ...paginationState,
+      finished: false,
+    })
+  }
+
   // Do not use the previous query's state while the new key is being committed.
   const finished =
     paginationState.key === paginationKey && paginationState.finished
@@ -75,12 +92,6 @@ const useScrollPagination = <D>({
       inFlight: false,
     }
     session.current = currentSession
-
-    setPaginationState(current =>
-      current.key === paginationKey
-        ? current
-        : { key: paginationKey, finished: false, loadingMore: false }
-    )
 
     return () => {
       if (session.current === currentSession) {
@@ -235,16 +246,6 @@ const useScrollPagination = <D>({
   useEffect(() => {
     reconfigureIntersectionObserver()
   }, [reconfigureIntersectionObserver])
-
-  useEffect(() => {
-    if (loading && !loadingMore) {
-      setPaginationState(current =>
-        current.key === paginationKey && current.finished
-          ? { ...current, finished: false }
-          : current
-      )
-    }
-  }, [loading, loadingMore, paginationKey])
 
   return {
     containerElem,
