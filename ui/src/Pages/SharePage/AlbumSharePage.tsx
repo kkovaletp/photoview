@@ -78,6 +78,13 @@ const AlbumSharePage = ({
     data,
     getItems: data => data.album.media,
     pageSize: 200,
+    paginationKey: JSON.stringify([
+      albumID,
+      token,
+      password,
+      orderParams.orderBy,
+      orderParams.orderDirection,
+    ]),
   })
 
   if (error) {

@@ -96,12 +96,14 @@ const TimelineGallery = () => {
     },
   })
 
+  const fromDate = filterDate
+    ? `${Number.parseInt(filterDate) + 1}-01-01T00:00:00Z`
+    : undefined
+
   const { data, error, loading, fetchMore } = useQuery(MY_TIMELINE_QUERY, {
     variables: {
       onlyFavorites,
-      fromDate: filterDate
-        ? `${Number.parseInt(filterDate) + 1}-01-01T00:00:00Z`
-        : undefined,
+      fromDate,
       offset: 0,
       limit: 200,
     },
@@ -111,6 +113,7 @@ const TimelineGallery = () => {
     loading,
     fetchMore,
     data,
+    paginationKey: JSON.stringify([onlyFavorites, fromDate]),
     getItems: data => data.myTimeline,
     pageSize: 200,
   })

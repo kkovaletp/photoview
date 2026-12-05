@@ -538,4 +538,162 @@ describe('useScrollPagination', () => {
             expect(result.current.finished).toBe(false)
         })
     })
+
+    describe('pagination query identity', () => {
+        test('resumes pagination for a cached query without a loading transition', async () => {
+            const elem = document.createElement('div')
+            const fetchMore = vi
+                .fn()
+                .mockResolvedValueOnce(makeResult([]))
+                .mockResolvedValueOnce(makeResult(['b3', 'b4']))
+
+            const { result, rerender } = renderHook(
+                (props: { key: string; data: SimpleData }) =>
+                    useScrollPagination({
+                        loading: false,
+                        data: props.data,
+                        fetchMore,
+                        getItems,
+                        pageSize: 2,
+                        paginationKey: props.key,
+                    }),
+                {
+                    initialProps: {
+                        key: 'date-a',
+                        data: { items: ['a1', 'a2'] },
+                    },
+                },
+            )
+
+            act(() => {
+                result.current.containerElem(elem)
+            })
+            await act(async () => {
+                triggerIntersection([{ isIntersecting: true }])
+            })
+            await waitFor(() => expect(result.current.finished).toBe(true))
+
+            // A data update for the same query must not reset finished.
+            rerender({
+                key: 'date-a',
+                data: { items: ['a1', 'a2', 'a3'] },
+            })
+            expect(result.current.finished).toBe(true)
+
+            mockObserve.mockClear()
+            rerender({
+                key: 'date-b',
+                data: { items: ['b1', 'b2'] },
+            })
+
+            expect(result.current.finished).toBe(false)
+            expect(mockObserve).toHaveBeenCalledWith(elem)
+
+            await act(async () => {
+                triggerIntersection([{ isIntersecting: true }])
+            })
+            expect(fetchMore).toHaveBeenNthCalledWith(2, {
+                variables: { offset: 2 },
+            })
+        })
+
+        test('a short cached list remains finished after the key changes', async () => {
+            const fetchMore = vi.fn().mockResolvedValue(makeResult([]))
+
+            const { result, rerender } = renderHook(
+                (props: { key: string; data: SimpleData }) =>
+                    useScrollPagination({
+                        loading: false,
+                        data: props.data,
+                        fetchMore,
+                        getItems,
+                        pageSize: 2,
+                        paginationKey: props.key,
+                    }),
+                {
+                    initialProps: {
+                        key: 'a',
+                        data: { items: ['a1', 'a2'] },
+                    },
+                },
+            )
+
+            act(() => {
+                result.current.containerElem(document.createElement('div'))
+            })
+            await act(async () => {
+                triggerIntersection([{ isIntersecting: true }])
+            })
+            await waitFor(() => expect(result.current.finished).toBe(true))
+
+            rerender({ key: 'b', data: { items: ['b1'] } })
+            expect(result.current.finished).toBe(true)
+        })
+
+        test('ignores late requests after an A-to-B-to-A switch', async () => {
+            const resolvers: Array<
+                (value: ReturnType<typeof makeResult>) => void
+            > = []
+            const fetchMore = vi.fn(
+                () =>
+                    new Promise<ReturnType<typeof makeResult>>(resolve => {
+                        resolvers.push(resolve)
+                    }),
+            )
+
+            const { result, rerender } = renderHook(
+                (props: { key: string; data: SimpleData }) =>
+                    useScrollPagination({
+                        loading: false,
+                        data: props.data,
+                        fetchMore,
+                        getItems,
+                        pageSize: 2,
+                        paginationKey: props.key,
+                    }),
+                {
+                    initialProps: {
+                        key: 'a',
+                        data: { items: ['a1', 'a2'] },
+                    },
+                },
+            )
+
+            act(() => {
+                result.current.containerElem(document.createElement('div'))
+                triggerIntersection([{ isIntersecting: true }])
+                // A second callback before a render must not start another request.
+                triggerIntersection([{ isIntersecting: true }])
+            })
+            expect(fetchMore).toHaveBeenCalledTimes(1)
+
+            rerender({ key: 'b', data: { items: ['b1', 'b2'] } })
+            act(() => {
+                triggerIntersection([{ isIntersecting: true }])
+            })
+            expect(fetchMore).toHaveBeenCalledTimes(2)
+
+            rerender({ key: 'a', data: { items: ['a1', 'a2'] } })
+            act(() => {
+                triggerIntersection([{ isIntersecting: true }])
+            })
+            expect(fetchMore).toHaveBeenCalledTimes(3)
+            expect(result.current.loadingMore).toBe(true)
+
+            await act(async () => {
+                resolvers[0](makeResult([]))
+                resolvers[1](makeResult([]))
+            })
+            expect(result.current.loadingMore).toBe(true)
+            expect(result.current.finished).toBe(false)
+
+            await act(async () => {
+                resolvers[2](makeResult([]))
+            })
+            await waitFor(() => {
+                expect(result.current.loadingMore).toBe(false)
+                expect(result.current.finished).toBe(true)
+            })
+        })
+    })
 })
