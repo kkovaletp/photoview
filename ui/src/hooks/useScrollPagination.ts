@@ -154,37 +154,39 @@ const useScrollPagination = <D>({
         )
       }
 
-      try {
-        void fetchMore({
-          variables: { offset: itemCount },
-        })
-          .then(result => {
-            if (session.current !== currentSession) return
+      const loadMore = async () => {
+        try {
+          const result = await fetchMore({
+            variables: { offset: itemCount },
+          })
 
-            const newItemCount = getItems(result.data).length
-            if (
-              newItemCount === 0 ||
-              (pageSize !== undefined && newItemCount < pageSize)
-            ) {
-              setPaginationState(current =>
-                current.key === paginationKey
-                  ? { ...current, finished: true }
-                  : current
-              )
-            }
-          })
-          .catch(error => {
-            if (session.current === currentSession) {
-              console.error('Failed to load more items:', error)
-            }
-          })
-          .finally(finishRequest)
-      } catch (error) {
-        if (session.current === currentSession) {
-          console.error('Failed to load more items:', error)
+          if (session.current !== currentSession) return
+
+          const newItemCount = getItems(result.data).length
+          if (
+            newItemCount === 0 ||
+            (pageSize !== undefined && newItemCount < pageSize)
+          ) {
+            setPaginationState(current =>
+              current.key === paginationKey
+                ? { ...current, finished: true }
+                : current
+            )
+          }
+        } catch (error) {
+          if (session.current === currentSession) {
+            console.error('Failed to load more items:', error)
+          }
+        } finally {
+          finishRequest()
         }
-        finishRequest()
       }
+
+      void loadMore().catch(error => {
+        if (session.current === currentSession) {
+          console.error('Failed to finalize loading more items:', error)
+        }
+      })
     }, options)
 
     observer.current = nextObserver

@@ -820,4 +820,183 @@ describe('useScrollPagination', () => {
         rerender({ loading: false })
         expect(result.current.finished).toBe(false)
     })
+
+    test.each(['synchronous', 'rejected', 'result processing'] as const)(
+        'clears loading and allows retry after a %s failure',
+        async failureMode => {
+            const error = new Error('pagination failed')
+            const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => { })
+            const fetchMore = vi.fn<() => Promise<ReturnType<typeof makeResult>>>()
+
+            fetchMore.mockImplementationOnce(() => {
+                if (failureMode === 'synchronous') throw error
+                if (failureMode === 'rejected') return Promise.reject(error)
+                return Promise.resolve(makeResult(['bad-result']))
+            })
+            fetchMore.mockResolvedValueOnce(makeResult([]))
+
+            const checkedGetItems = (data: SimpleData) => {
+                if (data.items[0] === 'bad-result') throw error
+                return data.items
+            }
+
+            const { result, unmount } = renderHook(() =>
+                useScrollPagination({
+                    loading: false,
+                    data: { items: ['a', 'b'] },
+                    fetchMore,
+                    getItems: checkedGetItems,
+                    pageSize: 2,
+                }),
+            )
+
+            try {
+                act(() => {
+                    result.current.containerElem(document.createElement('div'))
+                })
+
+                await act(async () => {
+                    triggerIntersection([{ isIntersecting: true }])
+                })
+
+                await waitFor(() => {
+                    expect(errorSpy).toHaveBeenCalledTimes(1)
+                    expect(errorSpy).toHaveBeenCalledWith(
+                        'Failed to load more items:',
+                        error,
+                    )
+                    expect(result.current.loadingMore).toBe(false)
+                    expect(result.current.finished).toBe(false)
+                })
+
+                await act(async () => {
+                    triggerIntersection([{ isIntersecting: true }])
+                })
+
+                await waitFor(() => {
+                    expect(fetchMore).toHaveBeenCalledTimes(2)
+                    expect(result.current.loadingMore).toBe(false)
+                    expect(result.current.finished).toBe(true)
+                })
+            } finally {
+                unmount()
+                errorSpy.mockRestore()
+            }
+        },
+    )
+
+    test('ignores a rejected request after an A-to-B-to-A switch', async () => {
+        const error = new Error('old request failed')
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => { })
+        let rejectOld!: (reason: Error) => void
+        let resolveCurrent!: (value: ReturnType<typeof makeResult>) => void
+
+        const fetchMore = vi
+            .fn<() => Promise<ReturnType<typeof makeResult>>>()
+            .mockImplementationOnce(
+                () =>
+                    new Promise((_, reject) => {
+                        rejectOld = reject
+                    }),
+            )
+            .mockImplementationOnce(
+                () =>
+                    new Promise(resolve => {
+                        resolveCurrent = resolve
+                    }),
+            )
+
+        const data = { items: ['a', 'b'] }
+        const { result, rerender, unmount } = renderHook(
+            (props: { key: string }) =>
+                useScrollPagination({
+                    loading: false,
+                    data,
+                    fetchMore,
+                    getItems,
+                    pageSize: 2,
+                    paginationKey: props.key,
+                }),
+            { initialProps: { key: 'a' } },
+        )
+
+        try {
+            act(() => {
+                result.current.containerElem(document.createElement('div'))
+                triggerIntersection([{ isIntersecting: true }])
+            })
+            expect(fetchMore).toHaveBeenCalledTimes(1)
+
+            rerender({ key: 'b' })
+            rerender({ key: 'a' })
+
+            act(() => {
+                triggerIntersection([{ isIntersecting: true }])
+            })
+            expect(fetchMore).toHaveBeenCalledTimes(2)
+            expect(result.current.loadingMore).toBe(true)
+
+            await act(async () => {
+                rejectOld(error)
+            })
+
+            expect(errorSpy).not.toHaveBeenCalled()
+            expect(result.current.loadingMore).toBe(true)
+            expect(result.current.finished).toBe(false)
+
+            await act(async () => {
+                resolveCurrent(makeResult([]))
+            })
+
+            await waitFor(() => {
+                expect(result.current.loadingMore).toBe(false)
+                expect(result.current.finished).toBe(true)
+            })
+        } finally {
+            unmount()
+            errorSpy.mockRestore()
+        }
+    })
+
+    test('ignores a rejected request after unmount', async () => {
+        const error = new Error('request failed after unmount')
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => { })
+        let rejectRequest!: (reason: Error) => void
+
+        const fetchMore = vi.fn(
+            () =>
+                new Promise<ReturnType<typeof makeResult>>((_, reject) => {
+                    rejectRequest = reject
+                }),
+        )
+
+        const { result, unmount } = renderHook(() =>
+            useScrollPagination({
+                loading: false,
+                data: { items: ['a', 'b'] },
+                fetchMore,
+                getItems,
+                pageSize: 2,
+            }),
+        )
+
+        try {
+            act(() => {
+                result.current.containerElem(document.createElement('div'))
+                triggerIntersection([{ isIntersecting: true }])
+            })
+            expect(fetchMore).toHaveBeenCalledTimes(1)
+
+            unmount()
+
+            await act(async () => {
+                rejectRequest(error)
+            })
+
+            expect(errorSpy).not.toHaveBeenCalled()
+        } finally {
+            unmount()
+            errorSpy.mockRestore()
+        }
+    })
 })
