@@ -127,6 +127,9 @@ const useScrollPagination = <D>({
     [reconfigureIntersectionObserver]
   )
 
+  //TODO: Nitpick: Reset pagination state when the timeline query changes.
+  //finished is cleared only when loading becomes true.If the date filter changes to a date that Apollo serves from cache, loading can stay false.A stale finished value from the previous date then keeps pagination stopped.Scrolling does not load the remaining media for the new date.
+  //Clear the pagination state whenever the query variables change, not only when a network request starts.The state must match the item set that is currently displayed.
   useEffect(() => {
     if (!observer.current || !observerElem.current) return
 

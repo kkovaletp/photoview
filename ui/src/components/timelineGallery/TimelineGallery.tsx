@@ -1,4 +1,5 @@
-import { useEffect, useReducer } from 'react'
+import { useContext, useEffect, useReducer, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import { gql, type TypedDocumentNode } from '@apollo/client'
 import { useQuery } from '@apollo/client/react'
 import TimelineGroupDate from './TimelineGroupDate'
@@ -6,7 +7,6 @@ import PresentView from '../photoGallery/presentView/PresentView'
 import useURLParameters from '../../hooks/useURLParameters'
 import useScrollPagination from '../../hooks/useScrollPagination'
 import PaginateLoader from '../PaginateLoader'
-import { useTranslation } from 'react-i18next'
 import {
   MyTimelineQuery,
   MyTimelineQueryVariables,
@@ -16,6 +16,8 @@ import {
   timelineGalleryReducer,
 } from './timelineGalleryReducer'
 import TimelineFilters from './TimelineFilters'
+import { SidebarContext } from '../sidebar/Sidebar'
+import MediaSidebar from '../sidebar/MediaSidebar/MediaSidebar'
 
 export const MY_TIMELINE_QUERY: TypedDocumentNode<
   MyTimelineQuery,
@@ -72,6 +74,8 @@ export type TimelineGroupAlbum = {
 
 const TimelineGallery = () => {
   const { t } = useTranslation()
+  const { updateSidebar } = useContext(SidebarContext)
+  const [sidebarOwner] = useState(() => Symbol('TimelineGallerySidebar'))
 
   const { getParam, setParam } = useURLParameters()
 
@@ -122,6 +126,19 @@ const TimelineGallery = () => {
 
   const activeMedia = getActiveTimelineMedia({ mediaState })
 
+  useEffect(() => {
+    updateSidebar(
+      activeMedia === undefined ? null : <MediaSidebar media={activeMedia} />,
+      sidebarOwner,
+      sidebarOwner
+    )
+  }, [activeMedia, sidebarOwner, updateSidebar])
+
+  useEffect(
+    () => () => updateSidebar(null, sidebarOwner),
+    [sidebarOwner, updateSidebar]
+  )
+
   if (error) {
     return <div>{error.message}</div>
   }
@@ -132,6 +149,7 @@ const TimelineGallery = () => {
       groupIndex={i}
       mediaState={mediaState}
       dispatchMedia={dispatchMedia}
+      sidebarOwner={sidebarOwner}
     />
   ))
 
