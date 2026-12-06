@@ -1300,3 +1300,155 @@ test('obsolete page responses cannot update the production cache', async () => {
         errorSpy.mockRestore()
     }
 })
+
+test('a page started before a same-key refresh cannot update the refreshed cache', async () => {
+    type FaceGroup = {
+        __typename: 'FaceGroup'
+        id: string
+        label: string
+    }
+
+    type Data = {
+        myFaceGroups: FaceGroup[]
+    }
+
+    type Variables = {
+        limit: number
+        offset: number
+    }
+
+    type PendingRequest = {
+        variables: Record<string, unknown>
+        subscriber: Subscriber<ApolloLink.Result>
+    }
+
+    const query = gql`
+        query myFaces($limit: Int, $offset: Int) {
+            myFaceGroups(paginate: { limit: $limit, offset: $offset }) {
+                id
+                label
+            }
+        }
+    `
+
+    const group = (index: number, label: string): FaceGroup => ({
+        __typename: 'FaceGroup',
+        id: `group-${index}`,
+        label,
+    })
+
+    const variables: Variables = { limit: 50, offset: 0 }
+    const cache = createMemoryCache()
+
+    cache.writeQuery<Data, Variables>({
+        query,
+        variables,
+        data: {
+            myFaceGroups: Array.from(
+                { length: 50 },
+                (_, index) => group(index, `old-${index}`),
+            ),
+        },
+    })
+
+    cache.writeQuery<Data, Variables>({
+        query,
+        variables: { ...variables, offset: 50 },
+        data: {
+            myFaceGroups: Array.from(
+                { length: 50 },
+                (_, index) => group(index + 50, `old-${index + 50}`),
+            ),
+        },
+    })
+
+    const requests: PendingRequest[] = []
+    const transport = new ApolloLink(operation =>
+        new Observable<ApolloLink.Result>(subscriber => {
+            requests.push({
+                variables: operation.variables,
+                subscriber,
+            })
+        }),
+    )
+
+    const client = new ApolloClient({
+        cache,
+        link: ApolloLink.from([
+            notificationLink,
+            paginationCancellationLink,
+            transport,
+        ]),
+    })
+
+    const watched = client.watchQuery<Data, Variables>({
+        query,
+        variables,
+        fetchPolicy: 'cache-first',
+    })
+    const subscription = watched.subscribe({})
+    const controller = new AbortController()
+
+    try {
+        await waitFor(() => {
+            expect(watched.getCurrentResult().data?.myFaceGroups).toHaveLength(100)
+        })
+
+        const page = watched.fetchMore({
+            variables: { offset: 100 },
+            context: {
+                queryDeduplication: false,
+                scrollPaginationSignal: controller.signal,
+            },
+        })
+        // Cancellation may reject the page promise.
+        const pageSettled = page.catch(() => undefined)
+
+        await waitFor(() => expect(requests).toHaveLength(1))
+        expect(requests[0].variables.offset).toBe(100)
+
+        const refresh = client.query<Data, Variables>({
+            query,
+            variables,
+            fetchPolicy: 'network-only',
+        })
+
+        await waitFor(() => expect(requests).toHaveLength(2))
+        expect(requests[1].variables.offset).toBe(0)
+
+        requests[1].subscriber.next({
+            data: {
+                myFaceGroups: Array.from(
+                    { length: 50 },
+                    (_, index) => group(index, `fresh-${index}`),
+                ),
+            },
+        })
+        requests[1].subscriber.complete()
+        await refresh
+
+        // The older page arrives after the first-page refresh.
+        requests[0].subscriber.next({
+            data: {
+                myFaceGroups: [
+                    group(0, 'stale'),
+                    group(100, 'obsolete page'),
+                ],
+            },
+        })
+        requests[0].subscriber.complete()
+        await pageSettled
+
+        const result = cache.readQuery<Data, Variables>({ query, variables })
+
+        expect(result?.myFaceGroups[0].label).toBe('fresh-0')
+        expect(result?.myFaceGroups.map(item => item.id)).toEqual(
+            Array.from({ length: 50 }, (_, index) => `group-${index}`),
+        )
+        expect(cache.extract()['FaceGroup:group-100']).toBeUndefined()
+    } finally {
+        controller.abort()
+        subscription.unsubscribe()
+        client.stop()
+    }
+})
