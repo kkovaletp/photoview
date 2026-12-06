@@ -1,15 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 interface ScrollPaginationArgs<D> {
   loading: boolean
   data: D | undefined
   fetchMore: (args: {
     variables: { offset: number }
+    context: {
+      queryDeduplication: false
+      scrollPaginationSignal: AbortSignal
+    }
   }) => Promise<{ data: D }>
   getItems: (data: D) => unknown[]
   pageSize?: number
   rootMargin?: string
   threshold?: number
+  // A stable value that changes when the query's item set changes.
+  paginationKey?: string
 }
 
 type ScrollPaginationResult = {
@@ -17,6 +23,18 @@ type ScrollPaginationResult = {
   loadingMore: boolean
   containerElem: (node: null | Element) => void
   scrollRootElem: (node: null | Element) => void
+}
+
+type PaginationState = {
+  key: string
+  finished: boolean
+  loadingMore: boolean
+}
+
+type PaginationSession = {
+  key: string
+  inFlight: boolean
+  controller: AbortController
 }
 
 const useScrollPagination = <D>({
@@ -27,13 +45,41 @@ const useScrollPagination = <D>({
   pageSize,
   rootMargin = '-100% 0px 0px 0px',
   threshold = 0,
+  paginationKey = '',
 }: ScrollPaginationArgs<D>): ScrollPaginationResult => {
   const observer = useRef<IntersectionObserver | null>(null)
   const observerElem = useRef<Element | null>(null)
   const observerRootElem = useRef<Element | null>(null)
+  const session = useRef<PaginationSession | null>(null)
 
-  const [loadingMore, setLoadingMore] = useState(false)
-  const [finished, setFinished] = useState(false)
+  const [paginationState, setPaginationState] = useState<PaginationState>(() => ({
+    key: paginationKey,
+    finished: false,
+    loadingMore: false,
+  }))
+
+  if (paginationState.key !== paginationKey) {
+    setPaginationState({
+      key: paginationKey,
+      finished: false,
+      loadingMore: false,
+    })
+  } else if (
+    loading &&
+    !paginationState.loadingMore &&
+    paginationState.finished
+  ) {
+    setPaginationState({
+      ...paginationState,
+      finished: false,
+    })
+  }
+
+  // Do not use the previous query's state while the new key is being committed.
+  const finished =
+    paginationState.key === paginationKey && paginationState.finished
+  const loadingMore =
+    paginationState.key === paginationKey && paginationState.loadingMore
 
   const loadedItemCount = data === undefined ? undefined : getItems(data).length
 
@@ -45,47 +91,119 @@ const useScrollPagination = <D>({
         loadedItemCount !== undefined &&
         loadedItemCount < pageSize))
 
+  useLayoutEffect(() => {
+    const currentSession: PaginationSession = {
+      key: paginationKey,
+      inFlight: false,
+      controller: new AbortController(),
+    }
+    session.current = currentSession
+
+    return () => {
+      if (session.current === currentSession) {
+        session.current = null
+      }
+
+      currentSession.controller.abort()
+      observer.current?.disconnect()
+      observer.current = null
+    }
+  }, [paginationKey])
+
   const reconfigureIntersectionObserver = useCallback(() => {
+    observer.current?.disconnect()
+    observer.current = null
+
+    const currentSession = session.current
+    if (
+      !currentSession ||
+      currentSession.key !== paginationKey ||
+      paginationFinished
+    ) {
+      return
+    }
+
     const options = {
       root: observerRootElem.current,
       rootMargin,
       threshold,
     }
 
-    observer.current?.disconnect()
-    observer.current = null
-
-    if (paginationFinished) return
-
-    observer.current = new IntersectionObserver(entities => {
-      if (!entities.some(x => x.isIntersecting) || loadingMore) return
+    const nextObserver = new IntersectionObserver(entities => {
+      if (
+        observer.current !== nextObserver ||
+        session.current !== currentSession ||
+        currentSession.inFlight ||
+        loading ||
+        loadingMore ||
+        !entities.some(entry => entry.isIntersecting)
+      ) {
+        return
+      }
 
       const itemCount = data === undefined ? 0 : getItems(data).length
+      currentSession.inFlight = true
 
-      setLoadingMore(true)
+      setPaginationState(current =>
+        current.key === paginationKey
+          ? { ...current, loadingMore: true }
+          : current
+      )
 
-      fetchMore({
-        variables: {
-          offset: itemCount,
-        },
-      }).then(result => {
-        const newItemCount = getItems(result.data).length
+      const finishRequest = () => {
+        if (session.current !== currentSession) return
 
-        if (
-          newItemCount === 0 ||
-          (pageSize !== undefined && newItemCount < pageSize)
-        ) {
-          setFinished(true)
+        currentSession.inFlight = false
+        setPaginationState(current =>
+          current.key === paginationKey
+            ? { ...current, loadingMore: false }
+            : current
+        )
+      }
+
+      const loadMore = async () => {
+        try {
+          const result = await fetchMore({
+            variables: { offset: itemCount },
+            context: {
+              queryDeduplication: false,
+              scrollPaginationSignal: currentSession.controller.signal,
+            },
+          })
+
+          if (session.current !== currentSession) return
+
+          const newItemCount = getItems(result.data).length
+          if (
+            newItemCount === 0 ||
+            (pageSize !== undefined && newItemCount < pageSize)
+          ) {
+            setPaginationState(current =>
+              current.key === paginationKey
+                ? { ...current, finished: true }
+                : current
+            )
+          }
+        } catch (error) {
+          if (session.current === currentSession) {
+            console.error('Failed to load more items:', error)
+          }
+        } finally {
+          finishRequest()
         }
-      }).catch(error => {
-        console.error('Failed to load more items:', error)
-      }).finally(() => {
-        setLoadingMore(false)
+      }
+
+      void loadMore().catch(error => {
+        if (session.current === currentSession) {
+          console.error('Failed to finalize loading more items:', error)
+        }
       })
     }, options)
 
+    observer.current = nextObserver
+
     if (observerElem.current && !loading && !loadingMore) {
-      observer.current.observe(observerElem.current)
+      nextObserver.observe(observerElem.current)
     }
   }, [
     loading,
@@ -95,6 +213,7 @@ const useScrollPagination = <D>({
     getItems,
     pageSize,
     paginationFinished,
+    paginationKey,
     rootMargin,
     threshold,
   ])
@@ -140,12 +259,6 @@ const useScrollPagination = <D>({
   useEffect(() => {
     reconfigureIntersectionObserver()
   }, [reconfigureIntersectionObserver])
-
-  useEffect(() => {
-    if (loading && !loadingMore) {
-      setFinished(false)
-    }
-  }, [loading, loadingMore])
 
   return {
     containerElem,

@@ -1,464 +1,271 @@
-// ─── Hoisted mock state (must precede vi.mock calls) ──────────────────────────
 import { vi, describe, test, expect, beforeEach } from 'vitest'
 
 const mockApollo = vi.hoisted(() => ({
-    loadMedia: vi.fn(),
-    data: undefined as
-        | { mediaList: Array<{ __typename?: 'Media'; id: string; type: string; blurhash: string | null; favorite: boolean; thumbnail: { __typename?: 'MediaURL'; url: string; width: number; height: number } | null; highRes: { __typename?: 'MediaURL'; url: string } | null; videoWeb: { __typename?: 'MediaURL'; url: string } | null }> }
-        | undefined,
+  loadMedia: vi.fn(),
 }))
 
-// ─── Module mocks ─────────────────────────────────────────────────────────────
-
 vi.mock('@apollo/client/react', async importOriginal => {
-    const actual = await importOriginal<typeof import('@apollo/client/react')>()
-    return {
-        ...actual,
-        useLazyQuery: vi.fn(() => [
-            mockApollo.loadMedia,
-            { data: mockApollo.data },
-        ]),
-    }
+  const actual = await importOriginal<typeof import('@apollo/client/react')>()
+  return {
+    ...actual,
+    useLazyQuery: () => [mockApollo.loadMedia, {}],
+  }
 })
 
 vi.mock('../../components/photoGallery/presentView/PresentView', () => ({
-    default: ({ activeMedia }: { activeMedia?: { id: string } }) => (
-        <div data-testid="present-view">
-            {activeMedia?.id !== undefined && (
-                <span data-testid="active-media-id">{activeMedia.id}</span>
-            )}
-        </div>
-    ),
+  default: ({
+    activeMedia,
+    dispatchMedia,
+  }: {
+    activeMedia: { id: string }
+    dispatchMedia: (action: { type: 'closePresentMode' }) => void
+  }) => (
+    <div data-testid="present-view">
+      <span data-testid="active-media-id">{activeMedia.id}</span>
+      <button onClick={() => dispatchMedia({ type: 'closePresentMode' })}>
+        Close
+      </button>
+    </div>
+  ),
 }))
 
-// ─── Imports ──────────────────────────────────────────────────────────────────
-
-import { render, screen, waitFor } from '@testing-library/react'
-import type { Dispatch } from 'react'
-import type { Mock } from 'vitest'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useReducer } from 'react'
+import type * as mapboxgl from 'mapbox-gl/esm'
+import { MediaType } from '../../__generated__/globalTypes'
 import MapPresentMarker from './MapPresentMarker'
-import type { PlacesAction, PlacesState } from './placesReducer'
+import { placesReducer, type PlacesState } from './placesReducer'
 
-// ─── Fixtures ─────────────────────────────────────────────────────────────────
+const media = (id: string): PlacesState['media'][number] => ({
+  __typename: 'Media',
+  id,
+  type: MediaType.Photo,
+  highRes: null,
+  thumbnail: null,
+  videoWeb: null,
+  blurhash: null,
+  favorite: false,
+})
 
-function makeMediaItem(id: string) {
-    return {
-        __typename: 'Media' as const,
-        id,
-        type: 'Photo' as const,
-        blurhash: null,
-        favorite: false,
-        thumbnail: {
-            __typename: 'MediaURL' as const,
-            url: `/thumbnail/${id}.jpg`,
-            width: 200,
-            height: 200,
-        },
-        highRes: { __typename: 'MediaURL' as const, url: `/highres/${id}.jpg` },
-        videoWeb: null,
-    }
+const initialState: PlacesState = {
+  presenting: false,
+  activeIndex: -1,
+  media: [],
 }
 
-function makeDefaultState(overrides: Partial<PlacesState> = {}): PlacesState {
-    return {
-        presenting: false,
-        activeIndex: -1,
-        media: [],
-        ...overrides,
-    }
-}
+const map = {
+  querySourceFeatures: vi.fn(() => [
+    { properties: { media_id: 'a' } },
+    { properties: { media_id: 'b' } },
+  ]),
+} as unknown as mapboxgl.Map
 
-/** Creates a minimal mock mapboxgl.Map for cluster-marker tests. */
-function makeClusterMap(options: {
-    clusterFeatures?: Array<{ properties: { media_id: string } }>
-    error?: Error
-}) {
-    const { clusterFeatures = [], error } = options
-    const getClusterLeaves = vi.fn(
-        (
-            _clusterId: number,
-            _limit: number,
-            _offset: number,
-            cb: (err: Error | null, features: typeof clusterFeatures | null) => void
-        ) => {
-            if (error) {
-                cb(error, null)
-            } else {
-                cb(null, clusterFeatures)
-            }
+function Harness() {
+  const [state, dispatch] = useReducer(placesReducer, initialState)
+
+  return (
+    <>
+      <button
+        onClick={() =>
+          dispatch({
+            type: 'replacePresentMarker',
+            marker: { id: 'a', cluster: false },
+          })
         }
-    )
-    return {
-        map: {
-            getSource: vi.fn(() => ({ getClusterLeaves })),
-            querySourceFeatures: vi.fn(() => []),
-        },
-        getClusterLeaves,
-    }
+      >
+        Marker A
+      </button>
+      <button
+        onClick={() =>
+          dispatch({
+            type: 'replacePresentMarker',
+            marker: { id: 'b', cluster: false },
+          })
+        }
+      >
+        Marker B
+      </button>
+      <MapPresentMarker
+        map={map}
+        markerMediaState={state}
+        dispatchMarkerMedia={dispatch}
+      />
+    </>
+  )
 }
 
-/** Creates a minimal mock mapboxgl.Map for single-marker tests. */
-function makeSingleMap(
-    features: Array<{ properties: { media_id: string } | null }>
-) {
-    return {
-        getSource: vi.fn(() => ({ getClusterLeaves: vi.fn() })),
-        querySourceFeatures: vi.fn(() => features),
-    }
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: Error) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
 }
 
-// ─── Tests ────────────────────────────────────────────────────────────────────
+type LoadResult = { data: { mediaList: PlacesState['media'] } }
 
 describe('MapPresentMarker', () => {
-    let dispatchMarkerMedia: Mock<Dispatch<PlacesAction>>
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockApollo.loadMedia.mockReset()
+  })
 
-    beforeEach(() => {
-        vi.clearAllMocks()
-        mockApollo.data = undefined
-        dispatchMarkerMedia = vi.fn<Dispatch<PlacesAction>>()
+  test('opens the selected media and reopens it without another load', async () => {
+    mockApollo.loadMedia.mockResolvedValue({
+      data: { mediaList: [media('a')] },
     })
 
-    function renderComponent(state: PlacesState, map: unknown = null) {
-        return render(
-            <MapPresentMarker
-                map={map as any}
-                markerMediaState={state}
-                dispatchMarkerMedia={dispatchMarkerMedia}
-            />
-        )
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Marker A' }))
+
+    expect(await screen.findByTestId('active-media-id')).toHaveTextContent('a')
+    expect(mockApollo.loadMedia).toHaveBeenCalledWith({
+      variables: { mediaIDs: ['a'] },
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(screen.queryByTestId('present-view')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Marker A' }))
+    expect(screen.getByTestId('active-media-id')).toHaveTextContent('a')
+    expect(mockApollo.loadMedia).toHaveBeenCalledTimes(1)
+  })
+
+  test.each(['empty', 'failed'] as const)(
+    'retries an %s load when the marker is clicked again',
+    async outcome => {
+      const first = deferred<LoadResult>()
+      mockApollo.loadMedia
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce({ data: { mediaList: [media('a')] } })
+
+      render(<Harness />)
+      fireEvent.click(screen.getByRole('button', { name: 'Marker A' }))
+
+      await waitFor(() => expect(mockApollo.loadMedia).toHaveBeenCalledTimes(1))
+
+      await act(async () => {
+        if (outcome === 'empty') {
+          first.resolve({ data: { mediaList: [] } })
+        } else {
+          first.reject(new Error('load failed'))
+        }
+        await first.promise.catch(() => undefined)
+      })
+
+      expect(screen.queryByTestId('present-view')).toBeNull()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Marker A' }))
+      expect(await screen.findByTestId('active-media-id')).toHaveTextContent('a')
+      expect(mockApollo.loadMedia).toHaveBeenCalledTimes(2)
     }
+  )
 
-    // ── Rendering ──────────────────────────────────────────────────────────────
+  test('retries a marker clicked again while its first load is pending', async () => {
+    const first = deferred<LoadResult>()
+    mockApollo.loadMedia
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ data: { mediaList: [media('new')] } })
 
-    describe('rendering', () => {
-        test('renders nothing when presenting is false', () => {
-            renderComponent(makeDefaultState())
-            expect(screen.queryByTestId('present-view')).toBeNull()
-        })
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Marker A' }))
+    await waitFor(() => expect(mockApollo.loadMedia).toHaveBeenCalledTimes(1))
 
-        test('renders PresentView when presenting is true', () => {
-            const state = makeDefaultState({
-                presenting: true,
-                activeIndex: 0,
-                media: [makeMediaItem('media-1')] as any,
-            })
-            renderComponent(state)
-            expect(screen.getByTestId('present-view')).toBeInTheDocument()
-        })
+    fireEvent.click(screen.getByRole('button', { name: 'Marker A' }))
+    expect(await screen.findByTestId('active-media-id')).toHaveTextContent('new')
 
-        test('passes the correct active media to PresentView based on activeIndex', () => {
-            const state = makeDefaultState({
-                presenting: true,
-                activeIndex: 1,
-                media: [makeMediaItem('media-1'), makeMediaItem('media-2')] as any,
-            })
-            renderComponent(state)
-            expect(screen.getByTestId('active-media-id')).toHaveTextContent('media-2')
-        })
+    await act(async () => {
+      first.resolve({ data: { mediaList: [media('old')] } })
+      await first.promise
     })
 
-    // ── First useEffect: presentMarker / map guard ─────────────────────────────
+    expect(screen.getByTestId('active-media-id')).toHaveTextContent('new')
+  })
 
-    describe('first useEffect - presentMarker and map guard', () => {
-        test('dispatches closePresentMode when presentMarker is undefined', async () => {
-            renderComponent(makeDefaultState({ presentMarker: undefined }), {})
-            await waitFor(() => {
-                expect(dispatchMarkerMedia).toHaveBeenCalledWith({
-                    type: 'closePresentMode',
-                })
-            })
-        })
+  test('does not show an earlier marker response after selecting another marker', async () => {
+    const first = deferred<LoadResult>()
+    mockApollo.loadMedia
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ data: { mediaList: [media('b')] } })
 
-        test('dispatches closePresentMode when presentMarker is null', async () => {
-            renderComponent(makeDefaultState({
-                presentMarker: null as unknown as PlacesState['presentMarker']
-            }), {})
-            await waitFor(() => {
-                expect(dispatchMarkerMedia).toHaveBeenCalledWith({
-                    type: 'closePresentMode',
-                })
-            })
-        })
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Marker A' }))
+    await waitFor(() => expect(mockApollo.loadMedia).toHaveBeenCalledTimes(1))
 
-        test('dispatches closePresentMode when map is null', async () => {
-            renderComponent(
-                makeDefaultState({ presentMarker: { id: 1, cluster: false } }),
-                null
-            )
-            await waitFor(() => {
-                expect(dispatchMarkerMedia).toHaveBeenCalledWith({
-                    type: 'closePresentMode',
-                })
-            })
-        })
+    fireEvent.click(screen.getByRole('button', { name: 'Marker B' }))
+    expect(await screen.findByTestId('active-media-id')).toHaveTextContent('b')
 
-        test('does not call loadMedia when presentMarker or map is missing', async () => {
-            renderComponent(makeDefaultState(), null)
-            // Allow effects to settle
-            await waitFor(() => expect(dispatchMarkerMedia).toHaveBeenCalled())
-            expect(mockApollo.loadMedia).not.toHaveBeenCalled()
-        })
+    await act(async () => {
+      first.resolve({ data: { mediaList: [media('a')] } })
+      await first.promise
     })
 
-    // ── First useEffect: cluster marker path ───────────────────────────────────
+    expect(screen.getByTestId('active-media-id')).toHaveTextContent('b')
+  })
 
-    describe('first useEffect - cluster marker', () => {
-        test('calls getClusterLeaves with correct arguments and loadMedia with collected mediaIDs', async () => {
-            const clusterFeatures = [
-                { properties: { media_id: 'media-1' } },
-                { properties: { media_id: 'media-2' } },
-            ]
-            const { map, getClusterLeaves } = makeClusterMap({ clusterFeatures })
-            const state = makeDefaultState({ presentMarker: { id: 42, cluster: true } })
+  test('does not render PresentView without active media', () => {
+    render(
+      <MapPresentMarker
+        map={null}
+        markerMediaState={{
+          ...initialState,
+          presenting: true,
+          activeIndex: 0,
+        }}
+        dispatchMarkerMedia={vi.fn()}
+      />
+    )
 
-            renderComponent(state, map)
+    expect(screen.queryByTestId('present-view')).toBeNull()
+  })
 
-            await waitFor(() => {
-                expect(map.getSource).toHaveBeenCalledWith('media')
-                expect(getClusterLeaves).toHaveBeenCalledWith(
-                    42,
-                    1000,
-                    0,
-                    expect.any(Function)
-                )
-                expect(mockApollo.loadMedia).toHaveBeenCalledWith({
-                    variables: { mediaIDs: ['media-1', 'media-2'] },
-                })
-            })
-        })
+  test('loads the media IDs from a cluster', async () => {
+    const getClusterLeaves = vi.fn(
+      (
+        _id: number,
+        _limit: number,
+        _offset: number,
+        callback: (
+          error: Error | null,
+          features: Array<{ properties: { media_id: string } }>
+        ) => void
+      ) => callback(null, [{ properties: { media_id: 'a' } }])
+    )
+    const clusterMap = {
+      getSource: () => ({ getClusterLeaves }),
+    } as unknown as mapboxgl.Map
 
-        test('loads media for a cluster marker using the numeric cluster ID', async () => {
-            const clusterFeatures = [{ properties: { media_id: 'media-x' } }]
-            const { map, getClusterLeaves } = makeClusterMap({ clusterFeatures })
-            const state = makeDefaultState({ presentMarker: { id: 7, cluster: true } })
-
-            renderComponent(state, map)
-
-            await waitFor(() => {
-                expect(getClusterLeaves).toHaveBeenCalledWith(7, 1000, 0, expect.any(Function))
-                expect(mockApollo.loadMedia).toHaveBeenCalledWith({
-                    variables: { mediaIDs: ['media-x'] },
-                })
-            })
-        })
-
-        test('dispatches closePresentMode when getClusterLeaves returns an error', async () => {
-            const { map } = makeClusterMap({ error: new Error('cluster fetch failed') })
-            const state = makeDefaultState({ presentMarker: { id: 5, cluster: true } })
-
-            renderComponent(state, map)
-
-            await waitFor(() => {
-                expect(dispatchMarkerMedia).toHaveBeenCalledWith({
-                    type: 'closePresentMode',
-                })
-            })
-            expect(mockApollo.loadMedia).not.toHaveBeenCalled()
-        })
+    mockApollo.loadMedia.mockResolvedValue({
+      data: { mediaList: [media('a')] },
     })
+    const dispatch = vi.fn()
+    const marker = { id: 42, cluster: true }
 
-    // ── First useEffect: single (non-cluster) marker path ─────────────────────
+    render(
+      <MapPresentMarker
+        map={clusterMap}
+        markerMediaState={{ ...initialState, presentMarker: marker }}
+        dispatchMarkerMedia={dispatch}
+      />
+    )
 
-    describe('first useEffect - single (non-cluster) marker', () => {
-        test('calls querySourceFeatures and loadMedia with the matching feature mediaID', async () => {
-            const map = makeSingleMap([
-                { properties: { media_id: 'media-99' } },
-                { properties: { media_id: 'other-media' } },
-            ])
-            const state = makeDefaultState({
-                presentMarker: { id: 'media-99', cluster: false },
-            })
-
-            renderComponent(state, map)
-
-            await waitFor(() => {
-                expect(map.querySourceFeatures).toHaveBeenCalledWith('media')
-                expect(mockApollo.loadMedia).toHaveBeenCalledWith({
-                    variables: { mediaIDs: ['media-99'] },
-                })
-            })
-        })
-
-        test('dispatches closePresentMode when the matching feature is not found', async () => {
-            const map = makeSingleMap([
-                { properties: { media_id: 'unrelated-id' } },
-            ])
-            const state = makeDefaultState({
-                presentMarker: { id: 'missing-id', cluster: false },
-            })
-
-            renderComponent(state, map)
-
-            await waitFor(() => {
-                expect(dispatchMarkerMedia).toHaveBeenCalledWith({
-                    type: 'closePresentMode',
-                })
-            })
-            expect(mockApollo.loadMedia).not.toHaveBeenCalled()
-        })
-
-        test('dispatches closePresentMode when feature properties are null', async () => {
-            const map = makeSingleMap([{ properties: null }])
-            const state = makeDefaultState({
-                presentMarker: { id: 'some-id', cluster: false },
-            })
-
-            renderComponent(state, map)
-
-            await waitFor(() => {
-                expect(dispatchMarkerMedia).toHaveBeenCalledWith({
-                    type: 'closePresentMode',
-                })
-            })
-        })
-
-        test('dispatches closePresentMode when features list is empty', async () => {
-            const map = makeSingleMap([])
-            const state = makeDefaultState({
-                presentMarker: { id: 'some-id', cluster: false },
-            })
-
-            renderComponent(state, map)
-
-            await waitFor(() => {
-                expect(dispatchMarkerMedia).toHaveBeenCalledWith({
-                    type: 'closePresentMode',
-                })
-            })
-        })
+    await waitFor(() => {
+      expect(getClusterLeaves).toHaveBeenCalledWith(
+        42,
+        1000,
+        0,
+        expect.any(Function)
+      )
+      expect(mockApollo.loadMedia).toHaveBeenCalledWith({
+        variables: { mediaIDs: ['a'] },
+      })
+      expect(dispatch).toHaveBeenCalledWith({
+        type: 'setMarkerMedia',
+        marker,
+        media: [media('a')],
+      })
     })
-
-    // ── Second useEffect: media data handling ─────────────────────────────────
-
-    describe('second useEffect - media data dispatch', () => {
-        test('dispatches replaceMedia with an empty array when loadedMedia is undefined', async () => {
-            mockApollo.data = undefined
-            renderComponent(makeDefaultState())
-
-            await waitFor(() => {
-                expect(dispatchMarkerMedia).toHaveBeenCalledWith({
-                    type: 'replaceMedia',
-                    media: [],
-                })
-            })
-        })
-
-        test('dispatches replaceMedia with items and openPresentMode when media list is non-empty', async () => {
-            const mediaItems = [makeMediaItem('m1'), makeMediaItem('m2')]
-            mockApollo.data = { mediaList: mediaItems as any }
-
-            renderComponent(makeDefaultState())
-
-            await waitFor(() => {
-                expect(dispatchMarkerMedia).toHaveBeenCalledWith({
-                    type: 'replaceMedia',
-                    media: mediaItems,
-                })
-                expect(dispatchMarkerMedia).toHaveBeenCalledWith({
-                    type: 'openPresentMode',
-                    activeIndex: 0,
-                })
-            })
-        })
-
-        test('dispatches replaceMedia but NOT openPresentMode when media list is empty', async () => {
-            mockApollo.data = { mediaList: [] }
-
-            renderComponent(makeDefaultState())
-
-            await waitFor(() => {
-                expect(dispatchMarkerMedia).toHaveBeenCalledWith({
-                    type: 'replaceMedia',
-                    media: [],
-                })
-            })
-
-            const dispatchedTypes = (dispatchMarkerMedia.mock.calls as Array<[{ type: string }]>).map(
-                ([action]) => action.type
-            )
-            expect(dispatchedTypes).not.toContain('openPresentMode')
-        })
-
-        test('uses ?? (nullish coalescing) — dispatches replaceMedia([]) when mediaList is null', async () => {
-            mockApollo.data = { mediaList: null as any }
-
-            renderComponent(makeDefaultState())
-
-            await waitFor(() => {
-                expect(dispatchMarkerMedia).toHaveBeenCalledWith({
-                    type: 'replaceMedia',
-                    media: [],
-                })
-            })
-
-            const dispatchedTypes = (dispatchMarkerMedia.mock.calls as Array<[{ type: string }]>).map(
-                ([action]) => action.type
-            )
-            expect(dispatchedTypes).not.toContain('openPresentMode')
-        })
-    })
-
-    // ── Prop updates (re-render) ───────────────────────────────────────────────
-
-    describe('prop updates', () => {
-        test('re-runs first effect when presentMarker changes to undefined, dispatching closePresentMode again', async () => {
-            const map = makeSingleMap([{ properties: { media_id: 'media-1' } }])
-            const initialState = makeDefaultState({
-                presentMarker: { id: 'media-1', cluster: false },
-            })
-
-            const { rerender } = renderComponent(initialState, map)
-
-            await waitFor(() => {
-                expect(mockApollo.loadMedia).toHaveBeenCalledTimes(1)
-            })
-
-            const updatedState = makeDefaultState({ presentMarker: undefined })
-            rerender(
-                <MapPresentMarker
-                    map={map as any}
-                    markerMediaState={updatedState}
-                    dispatchMarkerMedia={dispatchMarkerMedia}
-                />
-            )
-
-            await waitFor(() => {
-                const calls = (dispatchMarkerMedia.mock.calls as Array<[{ type: string }]>).map(
-                    ([a]) => a.type
-                )
-                expect(calls).toContain('closePresentMode')
-            })
-        })
-
-        test('re-runs first effect when presentMarker changes to null, dispatching closePresentMode again', async () => {
-            const map = makeSingleMap([{ properties: { media_id: 'media-1' } }])
-            const initialState = makeDefaultState({
-                presentMarker: { id: 'media-1', cluster: false },
-            })
-
-            const { rerender } = renderComponent(initialState, map)
-
-            await waitFor(() => {
-                expect(mockApollo.loadMedia).toHaveBeenCalledTimes(1)
-            })
-
-            const updatedState = makeDefaultState({
-                presentMarker: null as unknown as PlacesState['presentMarker']
-            })
-            rerender(
-                <MapPresentMarker
-                    map={map as any}
-                    markerMediaState={updatedState}
-                    dispatchMarkerMedia={dispatchMarkerMedia}
-                />
-            )
-
-            await waitFor(() => {
-                const calls = (dispatchMarkerMedia.mock.calls as Array<[{ type: string }]>).map(
-                    ([a]) => a.type
-                )
-                expect(calls).toContain('closePresentMode')
-            })
-        })
-    })
+  })
 })
