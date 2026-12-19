@@ -75,6 +75,12 @@ function AlbumPage() {
       data,
       getItems: data => data.album?.media ?? [],
       pageSize: 200,
+      paginationKey: JSON.stringify([
+        albumId,
+        onlyFavorites,
+        orderParams.orderBy,
+        orderParams.orderDirection,
+      ]),
     })
 
   if (error) return <div>{t('album_page.load_error', 'Error loading album: {{message}}', { message: error.message })}</div>

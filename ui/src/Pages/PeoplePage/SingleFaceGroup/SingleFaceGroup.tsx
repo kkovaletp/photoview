@@ -36,6 +36,7 @@ const SingleFaceGroup = ({ faceGroupID }: SingleFaceGroupProps) => {
       fetchMore,
       data,
       getItems: data => data.faceGroup?.imageFaces ?? [],
+      paginationKey: faceGroupID,
       pageSize: 200,
     })
 

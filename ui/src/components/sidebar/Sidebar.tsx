@@ -10,7 +10,8 @@ import {
 
 export type UpdateSidebarFn = (
   content: ReactNode | null,
-  owner?: symbol
+  owner?: symbol,
+  onlyIfOwner?: symbol
 ) => void
 export type SidebarPinnedFn = (pin: boolean) => void
 
@@ -58,8 +59,12 @@ export const SidebarProvider = ({ children }: SidebarProviderProps) => {
   })
 
   const updateSidebar = useCallback(
-    (content: ReactNode | null, owner?: symbol) => {
+    (content: ReactNode | null, owner?: symbol, onlyIfOwner?: symbol) => {
       setState(state => {
+        if (onlyIfOwner !== undefined && state.owner !== onlyIfOwner) {
+          return state
+        }
+
         if (content === null) {
           if (owner !== undefined && state.owner !== owner) {
             return state

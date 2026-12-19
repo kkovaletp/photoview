@@ -80,55 +80,66 @@ const MapPresentMarker = ({
   markerMediaState,
   dispatchMarkerMedia,
 }: MapPresetMarkerProps) => {
-  const [loadMedia, { data: loadedMedia }] = useLazyQuery(QUERY_MEDIA)
+  const [loadMedia] = useLazyQuery(QUERY_MEDIA)
 
   useEffect(() => {
     const presentMarker = markerMediaState.presentMarker
     if (presentMarker == null || map == null) {
-      dispatchMarkerMedia({
-        type: 'closePresentMode',
-      })
+      dispatchMarkerMedia({ type: 'closePresentMode' })
       return
     }
 
-    getMediaFromMarker(map, presentMarker).then(mediaMarkers => {
-      return loadMedia({
-        variables: {
-          mediaIDs: mediaMarkers.map(x => x.media_id),
-        },
-      })
-    }).catch(() => {
-      dispatchMarkerMedia({
-        type: 'closePresentMode',
-      })
-    })
+    let cancelled = false
+
+    const loadMarkerMedia = async () => {
+      try {
+        const mediaMarkers = await getMediaFromMarker(map, presentMarker)
+
+        if (cancelled) return
+
+        const result = await loadMedia({
+          variables: {
+            mediaIDs: mediaMarkers.map(marker => marker.media_id),
+          },
+        })
+
+        if (cancelled) return
+
+        dispatchMarkerMedia({
+          type: 'setMarkerMedia',
+          marker: presentMarker,
+          media: result.data?.mediaList ?? [],
+        })
+      } catch {
+        if (cancelled) return
+
+        dispatchMarkerMedia({
+          type: 'setMarkerMedia',
+          marker: presentMarker,
+          media: [],
+        })
+      }
+    }
+
+    void loadMarkerMedia()
+
+    return () => {
+      cancelled = true
+    }
   }, [markerMediaState.presentMarker, map, loadMedia, dispatchMarkerMedia])
 
-  useEffect(() => {
-    const mediaList = loadedMedia?.mediaList ?? []
-    dispatchMarkerMedia({
-      type: 'replaceMedia',
-      media: mediaList,
-    })
-    if (mediaList.length > 0) {
-      dispatchMarkerMedia({
-        type: 'openPresentMode',
-        activeIndex: 0,
-      })
-    }
-  }, [loadedMedia, dispatchMarkerMedia])
+  const activeMedia = markerMediaState.media[markerMediaState.activeIndex]
 
-  if (markerMediaState.presenting) {
-    return (
-      <PresentView
-        activeMedia={markerMediaState.media[markerMediaState.activeIndex]}
-        dispatchMedia={dispatchMarkerMedia}
-        disableSaveCloseInHistory={true}
-      />
-    )
-  } else {
+  if (!markerMediaState.presenting || activeMedia == null) {
     return null
   }
+
+  return (
+    <PresentView
+      activeMedia={activeMedia}
+      dispatchMedia={dispatchMarkerMedia}
+    />
+  )
 }
 
 export default MapPresentMarker

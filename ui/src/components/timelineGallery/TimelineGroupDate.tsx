@@ -16,12 +16,14 @@ type TimelineGroupDateProps = {
   groupIndex: number
   mediaState: TimelineGalleryState
   dispatchMedia: Dispatch<TimelineGalleryAction>
+  sidebarOwner: symbol
 }
 
 const TimelineGroupDate = ({
   groupIndex,
   mediaState,
   dispatchMedia,
+  sidebarOwner,
 }: TimelineGroupDateProps) => {
   const { i18n } = useTranslation()
 
@@ -34,6 +36,7 @@ const TimelineGroupDate = ({
       albumIndex={i}
       mediaState={mediaState}
       dispatchMedia={dispatchMedia}
+      sidebarOwner={sidebarOwner}
     />
   ))
 

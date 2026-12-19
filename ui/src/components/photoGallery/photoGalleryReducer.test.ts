@@ -101,12 +101,13 @@ describe('photo gallery reducer', () => {
   test('present mode', () => {
     const openState = mediaGalleryReducer(defaultState, {
       type: 'openPresentMode',
-      activeIndex: 10,
+      activeIndex: 2,
     })
+
     expect(openState).toEqual({
       ...defaultState,
       presenting: true,
-      activeIndex: 10,
+      activeIndex: 2,
     })
 
     expect(
@@ -115,5 +116,31 @@ describe('photo gallery reducer', () => {
       ...openState,
       presenting: false,
     })
+  })
+
+  test.each([-1, 3, 10, 1.5, NaN, Infinity])(
+    'does not open invalid index %s',
+    activeIndex => {
+      expect(
+        mediaGalleryReducer(defaultState, {
+          type: 'openPresentMode',
+          activeIndex,
+        })
+      ).toBe(defaultState)
+    }
+  )
+
+  test('does not open an empty media list', () => {
+    const state: MediaGalleryState = {
+      ...defaultState,
+      media: [],
+    }
+
+    expect(
+      mediaGalleryReducer(state, {
+        type: 'openPresentMode',
+        activeIndex: 0,
+      })
+    ).toBe(state)
   })
 })
