@@ -1427,6 +1427,11 @@ test('a page started before a same-key refresh cannot update the refreshed cache
         requests[1].subscriber.complete()
         await refresh
 
+        //Diagnostic check
+        const refreshedResult = cache.readQuery<Data, Variables>({ query, variables })
+        expect(refreshedResult?.myFaceGroups[0].label).toBe('fresh-0')
+        expect(controller.signal.aborted).toBe(false)
+
         // The older page arrives after the first-page refresh.
         requests[0].subscriber.next({
             data: {
