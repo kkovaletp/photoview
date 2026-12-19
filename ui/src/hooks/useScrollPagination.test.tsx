@@ -1322,6 +1322,7 @@ test('a page started before a same-key refresh cannot update the refreshed cache
         subscriber: Subscriber<ApolloLink.Result>
     }
 
+    //TODO: how to correctly solve the conflict with the src/Pages/PeoplePage/PeoplePage.tsx definition?
     const query = gql`
         query myFaces($limit: Int, $offset: Int) {
             myFaceGroups(paginate: { limit: $limit, offset: $offset }) {
