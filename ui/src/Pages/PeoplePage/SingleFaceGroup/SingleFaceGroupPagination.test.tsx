@@ -11,7 +11,6 @@ import {
   notificationLink,
   paginationCancellationLink,
 } from '../../../apolloClient'
-import { SET_GROUP_LABEL_MUTATION } from '../PeoplePage'
 import SingleFaceGroup from './SingleFaceGroup'
 import { SINGLE_FACE_GROUP } from './singleFaceGroupQuery'
 import type {
@@ -175,7 +174,7 @@ test('a delayed photo page cannot restore a label after a rename', async () => {
 
     await waitFor(() => expect(requests).toHaveLength(2))
     const rename = requests[1]
-    expect(rename.operation.query).toEqual(SET_GROUP_LABEL_MUTATION)
+    expect(rename.operation.operationName).toBe('setGroupLabel')
     expect(rename.operation.variables).toEqual({
       groupID: 'group-1',
       label: 'Bob',
