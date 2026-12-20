@@ -51,3 +51,44 @@ export type SingleFaceGroupQuery = {
     }>
   }
 }
+
+export type SingleFaceGroupPageQueryVariables = Exact<{
+  id: string | number
+  limit: number
+  offset: number
+}>
+
+export type SingleFaceGroupPageQuery = {
+  __typename: 'Query'
+  faceGroup: {
+    __typename: 'FaceGroup'
+    id: string
+    imageFaces: Array<{
+      __typename: 'ImageFace'
+      id: string
+      rectangle: {
+        __typename: 'FaceRectangle'
+        minX: number
+        maxX: number
+        minY: number
+        maxY: number
+      }
+      media: {
+        __typename: 'Media'
+        title: string
+        id: string
+        type: Types.MediaType
+        blurhash: string | null
+        favorite: boolean
+        thumbnail: {
+          __typename: 'MediaURL'
+          url: string
+          width: number
+          height: number
+        } | null
+        highRes: { __typename: 'MediaURL'; url: string } | null
+        videoWeb: { __typename: 'MediaURL'; url: string } | null
+      }
+    }>
+  }
+}

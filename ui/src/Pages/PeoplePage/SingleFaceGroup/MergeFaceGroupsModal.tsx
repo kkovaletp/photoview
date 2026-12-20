@@ -129,12 +129,13 @@ const MergeFaceGroupsModalContent = ({
     scrollRootElem: paginationScrollRootElem,
     loadingMore: loadingMoreFaceGroups,
   } = useScrollPagination<MyFacesQuery>({
-    loading: faceGroupsLoading,
+    loading: faceGroupsLoading || isMerging,
     fetchMore,
     data,
     getItems: data => data.myFaceGroups,
     pageSize: FACE_GROUP_PAGE_SIZE,
     rootMargin: MODAL_SCROLL_ROOT_MARGIN,
+    paginationKey: isMerging ? 'merging' : 'active',
   })
 
   const modalTitle = t(

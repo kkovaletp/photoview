@@ -298,12 +298,17 @@ export const PeoplePage = () => {
     awaitRefetchQueries: true,
   })
 
+  const pausePeoplePagination =
+    mergeModalState !== MergeFaceGroupsModalState.Closed ||
+    recognizeUnlabeledLoading
+
   const { containerElem, loadingMore } = useScrollPagination<MyFacesQuery>({
-    loading,
+    loading: loading || pausePeoplePagination,
     fetchMore,
     data,
     getItems: data => data.myFaceGroups,
     pageSize: 50,
+    paginationKey: pausePeoplePagination ? 'paused' : 'active',
   })
 
   if (error) {

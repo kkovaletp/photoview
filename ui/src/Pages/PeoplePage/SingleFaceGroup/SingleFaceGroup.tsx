@@ -1,4 +1,4 @@
-import { useQuery } from '@apollo/client/react'
+import { useApolloClient, useQuery } from '@apollo/client/react'
 import { useEffect, useReducer } from 'react'
 import { useTranslation } from 'react-i18next'
 import PaginateLoader from '../../../components/PaginateLoader'
@@ -6,8 +6,12 @@ import MediaGallery from '../../../components/photoGallery/MediaGallery'
 import { mediaGalleryReducer } from '../../../components/photoGallery/mediaGalleryReducer'
 import useScrollPagination from '../../../hooks/useScrollPagination'
 import FaceGroupTitle from './FaceGroupTitle'
-import { SINGLE_FACE_GROUP } from './singleFaceGroupQuery'
-import { SingleFaceGroupQuery } from './__generated__/singleFaceGroupQuery'
+import {
+  SINGLE_FACE_GROUP,
+  SINGLE_FACE_GROUP_PAGE,
+  type SingleFaceGroupPageData,
+} from './singleFaceGroupQuery'
+import type { SingleFaceGroupQueryVariables } from './__generated__/singleFaceGroupQuery'
 
 type SingleFaceGroupProps = {
   faceGroupID: string
@@ -15,8 +19,9 @@ type SingleFaceGroupProps = {
 
 const SingleFaceGroup = ({ faceGroupID }: SingleFaceGroupProps) => {
   const { t } = useTranslation()
+  const client = useApolloClient()
 
-  const { data, error, loading, fetchMore } = useQuery(SINGLE_FACE_GROUP, {
+  const { data, error, loading } = useQuery(SINGLE_FACE_GROUP, {
     variables: {
       limit: 200,
       offset: 0,
@@ -31,9 +36,33 @@ const SingleFaceGroup = ({ faceGroupID }: SingleFaceGroupProps) => {
   })
 
   const { containerElem, loadingMore } =
-    useScrollPagination<SingleFaceGroupQuery>({
+    useScrollPagination<SingleFaceGroupPageData>({
       loading,
-      fetchMore,
+      fetchMore: async args => {
+        const variables: SingleFaceGroupQueryVariables = {
+          id: faceGroupID,
+          limit: 200,
+          offset: args.variables.offset,
+        }
+
+        const result = await client.query({
+          query: SINGLE_FACE_GROUP_PAGE,
+          variables,
+          context: args.context,
+          fetchPolicy: 'no-cache',
+          errorPolicy: 'none',
+        })
+
+        if (!args.context.scrollPaginationSignal.aborted) {
+          client.cache.writeQuery({
+            query: SINGLE_FACE_GROUP_PAGE,
+            variables,
+            data: result.data,
+          })
+        }
+
+        return result
+      },
       data,
       getItems: data => data.faceGroup?.imageFaces ?? [],
       paginationKey: faceGroupID,
@@ -60,7 +89,7 @@ const SingleFaceGroup = ({ faceGroupID }: SingleFaceGroupProps) => {
       <FaceGroupTitle faceGroup={faceGroup} />
       <div>
         <MediaGallery
-          loading={loading}
+          loading={loading || loadingMore}
           dispatchMedia={dispatchMedia}
           mediaState={mediaState}
         />
