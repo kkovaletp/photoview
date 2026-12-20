@@ -31,3 +31,38 @@ export const SINGLE_FACE_GROUP: TypedDocumentNode<
     }
   }
 `
+
+// A page response must not contain the label. An older page can otherwise
+// overwrite a newer label written by SET_GROUP_LABEL_MUTATION.
+export type SingleFaceGroupPageData = Omit<
+  SingleFaceGroupQuery,
+  'faceGroup'
+> & {
+  faceGroup: Omit<SingleFaceGroupQuery['faceGroup'], 'label'>
+}
+
+export const SINGLE_FACE_GROUP_PAGE: TypedDocumentNode<
+  SingleFaceGroupPageData,
+  SingleFaceGroupQueryVariables
+> = gql`
+  ${MEDIA_GALLERY_FRAGMENT}
+
+  query singleFaceGroupPage($id: ID!, $limit: Int!, $offset: Int!) {
+    faceGroup(id: $id) {
+      id
+      imageFaces(paginate: { limit: $limit, offset: $offset }) {
+        id
+        rectangle {
+          minX
+          maxX
+          minY
+          maxY
+        }
+        media {
+          ...MediaGalleryFields
+          title
+        }
+      }
+    }
+  }
+`

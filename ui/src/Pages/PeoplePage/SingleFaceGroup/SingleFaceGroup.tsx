@@ -6,8 +6,12 @@ import MediaGallery from '../../../components/photoGallery/MediaGallery'
 import { mediaGalleryReducer } from '../../../components/photoGallery/mediaGalleryReducer'
 import useScrollPagination from '../../../hooks/useScrollPagination'
 import FaceGroupTitle from './FaceGroupTitle'
-import { SINGLE_FACE_GROUP } from './singleFaceGroupQuery'
-import { SingleFaceGroupQuery } from './__generated__/singleFaceGroupQuery'
+import {
+  SINGLE_FACE_GROUP,
+  SINGLE_FACE_GROUP_PAGE,
+  type SingleFaceGroupPageData,
+} from './singleFaceGroupQuery'
+import type { SingleFaceGroupQueryVariables } from './__generated__/singleFaceGroupQuery'
 
 type SingleFaceGroupProps = {
   faceGroupID: string
@@ -31,9 +35,18 @@ const SingleFaceGroup = ({ faceGroupID }: SingleFaceGroupProps) => {
   })
 
   const { containerElem, loadingMore } =
-    useScrollPagination<SingleFaceGroupQuery>({
+    useScrollPagination<SingleFaceGroupPageData>({
       loading,
-      fetchMore,
+      fetchMore: args =>
+        fetchMore<SingleFaceGroupPageData, SingleFaceGroupQueryVariables>({
+          query: SINGLE_FACE_GROUP_PAGE,
+          variables: {
+            id: faceGroupID,
+            limit: 200,
+            offset: args.variables.offset,
+          },
+          context: args.context,
+        }),
       data,
       getItems: data => data.faceGroup?.imageFaces ?? [],
       paginationKey: faceGroupID,
