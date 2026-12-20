@@ -195,6 +195,7 @@ test('a delayed photo page cannot restore a label after a rename', async () => {
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Bob' })).toBeInTheDocument()
+      expect(page.subscriber.closed).toBe(false)
     })
 
     // Simulate a server response based on the fields the page requested.
@@ -239,6 +240,7 @@ test('a delayed photo page cannot restore a label after a rename', async () => {
       })
       expect(result?.faceGroup.label).toBe('Bob')
       expect(result?.faceGroup.imageFaces).toHaveLength(400)
+      expect(screen.getByRole('heading', { name: 'Bob' })).toBeInTheDocument()
       expect(observe).toHaveBeenCalled()
     })
     expect(requestedLabel).toBe(false)
@@ -272,7 +274,11 @@ test('a delayed photo page cannot restore a label after a rename', async () => {
       })
       expect(result?.faceGroup.label).toBe('Bob')
       expect(result?.faceGroup.imageFaces).toHaveLength(401)
+      expect(screen.getByLabelText('Loading more media')).toHaveClass('opacity-0')
     })
+
+    await triggerIntersection()
+    expect(requests).toHaveLength(3)
   } finally {
     unmount()
     client.stop()

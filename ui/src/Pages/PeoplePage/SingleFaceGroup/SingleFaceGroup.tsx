@@ -1,4 +1,4 @@
-import { useQuery } from '@apollo/client/react'
+import { useApolloClient, useQuery } from '@apollo/client/react'
 import { useEffect, useReducer } from 'react'
 import { useTranslation } from 'react-i18next'
 import PaginateLoader from '../../../components/PaginateLoader'
@@ -19,8 +19,9 @@ type SingleFaceGroupProps = {
 
 const SingleFaceGroup = ({ faceGroupID }: SingleFaceGroupProps) => {
   const { t } = useTranslation()
+  const client = useApolloClient()
 
-  const { data, error, loading, fetchMore } = useQuery(SINGLE_FACE_GROUP, {
+  const { data, error, loading } = useQuery(SINGLE_FACE_GROUP, {
     variables: {
       limit: 200,
       offset: 0,
@@ -37,16 +38,31 @@ const SingleFaceGroup = ({ faceGroupID }: SingleFaceGroupProps) => {
   const { containerElem, loadingMore } =
     useScrollPagination<SingleFaceGroupPageData>({
       loading,
-      fetchMore: args =>
-        fetchMore<SingleFaceGroupPageData, SingleFaceGroupQueryVariables>({
+      fetchMore: async args => {
+        const variables: SingleFaceGroupQueryVariables = {
+          id: faceGroupID,
+          limit: 200,
+          offset: args.variables.offset,
+        }
+
+        const result = await client.query({
           query: SINGLE_FACE_GROUP_PAGE,
-          variables: {
-            id: faceGroupID,
-            limit: 200,
-            offset: args.variables.offset,
-          },
+          variables,
           context: args.context,
-        }),
+          fetchPolicy: 'no-cache',
+          errorPolicy: 'none',
+        })
+
+        if (!args.context.scrollPaginationSignal.aborted) {
+          client.cache.writeQuery({
+            query: SINGLE_FACE_GROUP_PAGE,
+            variables,
+            data: result.data,
+          })
+        }
+
+        return result
+      },
       data,
       getItems: data => data.faceGroup?.imageFaces ?? [],
       paginationKey: faceGroupID,
@@ -73,7 +89,7 @@ const SingleFaceGroup = ({ faceGroupID }: SingleFaceGroupProps) => {
       <FaceGroupTitle faceGroup={faceGroup} />
       <div>
         <MediaGallery
-          loading={loading}
+          loading={loading || loadingMore}
           dispatchMedia={dispatchMedia}
           mediaState={mediaState}
         />
