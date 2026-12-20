@@ -247,7 +247,10 @@ test('a delayed photo page cannot restore a label after a rename', async () => {
 
     // Pagination still resumes with the next offset.
     await triggerIntersection()
-    await waitFor(() => expect(requests).toHaveLength(3))
+    await waitFor(() => {
+      expect(requests).toHaveLength(3)
+      expect(screen.getByLabelText('Loading more media')).toBeInTheDocument()
+    })
     expect(requests[2].operation.variables).toEqual({
       id: 'group-1',
       limit: 200,
@@ -274,7 +277,7 @@ test('a delayed photo page cannot restore a label after a rename', async () => {
       })
       expect(result?.faceGroup.label).toBe('Bob')
       expect(result?.faceGroup.imageFaces).toHaveLength(401)
-      expect(screen.getByLabelText('Loading more media')).toHaveClass('opacity-0')
+      expect(screen.queryByLabelText('Loading more media')).not.toBeInTheDocument()
     })
 
     await triggerIntersection()
