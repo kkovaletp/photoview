@@ -99,7 +99,7 @@
     "i18next-cli": "^1.96.1",
     "jsdom": "^31.0.1",
     "nodemon": "^3.1.14",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.3",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "vitest": "^5.0.1"
