@@ -33,7 +33,7 @@ require (
 	github.com/agnivade/levenshtein v1.2.2 // indirect
 	github.com/dgryski/trifles v0.0.0-20260922202040-4f260e6f130b // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
-	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
+	github.com/go-viper/mapstructure/v2 v2.6.0 // indirect
 	github.com/goccy/go-yaml v1.19.2 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/hashicorp/golang-lru/v2 v2.0.7 // indirect
@@ -43,18 +43,18 @@ require (
 	github.com/jackc/puddle/v2 v2.2.4 // indirect
 	github.com/jinzhu/inflection v1.0.0 // indirect
 	github.com/jinzhu/now v1.1.5 // indirect
-	github.com/klauspost/compress v1.20.5 // indirect
-	github.com/mattn/go-sqlite3 v1.14.53 // indirect
+	github.com/klauspost/compress v1.21.0 // indirect
+	github.com/mattn/go-sqlite3 v1.14.55 // indirect
 	github.com/otiai10/mint v1.6.3 // indirect
 	github.com/sosodev/duration v1.4.0 // indirect
-	github.com/stretchr/objx v0.8.0 // indirect
-	github.com/urfave/cli/v3 v3.14.0 // indirect
+	github.com/stretchr/objx v0.9.0 // indirect
+	github.com/urfave/cli/v3 v3.16.1 // indirect
 	github.com/vektah/dataloaden v0.3.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/mod v0.43.0 // indirect
+	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
-	golang.org/x/tools v0.53.0 // indirect
+	golang.org/x/tools v0.54.0 // indirect
 )
 
 tool (
