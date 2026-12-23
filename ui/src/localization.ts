@@ -17,6 +17,7 @@ import {
   LANGUAGE_TRANSLATION_TO_MAPBOX_LOCALE,
 } from './helpers/localeDisplayNames'
 
+//TODO: Derive available locale codes and their loaders from the existing Vite glob. Read navigator.languages in order, or use navigator.language when the list is missing or empty. Ignore malformed tags and use English if the browser provides no supported preference. For each preference, canonicalize with Intl.Locale and check the exact locale, including the same tag without extensions, before trying a base or Chinese match. Accept the first matching preference: fr-CA before de selects fr, unsupported ko-KR before nl-BE selects nl. For Chinese, preserve exact zh-CN, zh-HK, and zh-TW; map explicit Hans to zh-CN and explicit Hant to zh-TW except HK or MO, which map to zh-HK. Without a script, map HK or MO to zh-HK, TW to zh-TW, and other Chinese tags, including bare zh, to zh-CN.
 export type TranslationFn = TFunction<'translation'>
 
 /**
