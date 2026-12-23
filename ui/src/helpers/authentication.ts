@@ -68,6 +68,22 @@ export function endIntentionalLogout() {
   logoutState = { active: false }
 }
 
+const authTokenListeners = new Set<() => void>()
+
+export function subscribeAuthToken(listener: () => void): () => void {
+  authTokenListeners.add(listener)
+
+  return () => {
+    authTokenListeners.delete(listener)
+  }
+}
+
+function notifyAuthTokenListeners(): void {
+  for (const listener of authTokenListeners) {
+    listener()
+  }
+}
+
 export function saveTokenCookie(token: string) {
   const options = {
     ...COOKIE_DEFAULT_OPTIONS,
@@ -76,10 +92,12 @@ export function saveTokenCookie(token: string) {
 
   Cookies.set(AUTH_TOKEN_COOKIE_NAME, token, options)
   endIntentionalLogout()
+  notifyAuthTokenListeners()
 }
 
 export function clearTokenCookie() {
   Cookies.remove(AUTH_TOKEN_COOKIE_NAME, COOKIE_DEFAULT_OPTIONS)
+  notifyAuthTokenListeners()
 }
 
 export function authToken() {

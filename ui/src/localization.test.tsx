@@ -10,7 +10,6 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import i18n from 'i18next'
 import { Observable } from 'rxjs'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { LanguageTranslation } from './__generated__/globalTypes'
 import {
   clearTokenCookie,
   saveTokenCookie,
@@ -21,6 +20,7 @@ import {
   resolveBrowserLocale,
   useLoadTranslations,
 } from './localization'
+import { LanguageTranslation } from './__generated__/globalTypes'
 
 const locales = ['en', 'fr', 'de', 'nl', 'zh-CN', 'zh-HK', 'zh-TW']
 
@@ -59,10 +59,18 @@ describe('translation controller', () => {
     await target.init({ lng: 'en', fallbackLng: 'en' })
 
     const en = vi.fn(async () => ({
-      default: { fallback: 'English' },
+      default: {
+        album_filter: {
+          only_favorites: 'English fallback',
+        },
+      },
     }))
     const fr = vi.fn(async () => ({
-      default: { greeting: 'Bonjour' },
+      default: {
+        album: {
+          breadcrumb_aria_label: 'French breadcrumb',
+        },
+      },
     }))
 
     const controller = createTranslationController(
@@ -77,12 +85,8 @@ describe('translation controller', () => {
     await controller.apply('fr', () => true)
 
     expect(target.language).toBe('fr')
-    //TODO: Ho to fix type mismatches in the following 2 lines and the last line of this test?
-    // Error: Argument of type '["greeting"]' is not assignable to parameter of type '[key: "album.breadcrumb_aria_label" | "album_filter.only_favorites" | "album_filter.order_direction.ascending" | "album_filter.order_direction.descending" | "album_filter.sort" | ... 616 more ... | TemplateStringsArray] | [key: ...] | [key: ...] | [key: ...] | [key: ...]'.
-    // Type '["greeting"]' is not assignable to type '[key: "album.breadcrumb_aria_label" | "album_filter.only_favorites" | "album_filter.order_direction.ascending" | "album_filter.order_direction.descending" | "album_filter.sort" | ... 616 more ... | TemplateStringsArray]'.
-    // Type '"greeting"' is not assignable to type '"album.breadcrumb_aria_label" | "album_filter.only_favorites" | "album_filter.order_direction.ascending" | "album_filter.order_direction.descending" | "album_filter.sort" | ... 616 more ... | TemplateStringsArray'.
-    expect(target.t('greeting')).toBe('Bonjour')
-    expect(target.t('fallback')).toBe('English')
+    expect(target.t('album.breadcrumb_aria_label')).toBe('French breadcrumb')
+    expect(target.t('album_filter.only_favorites')).toBe('English fallback')
     expect(en).toHaveBeenCalledOnce()
     expect(fr).toHaveBeenCalledOnce()
   })
@@ -90,24 +94,32 @@ describe('translation controller', () => {
   test('falls back to English when the selected import fails', async () => {
     const target = i18n.createInstance()
     await target.init({ lng: 'en', fallbackLng: 'en' })
-    vi.spyOn(console, 'error').mockImplementation(() => { })
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => { })
 
-    const controller = createTranslationController(
-      {
-        './extractedTranslations/en/translation.json': async () => ({
-          default: { greeting: 'Hello' },
-        }),
-        './extractedTranslations/fr/translation.json': async () => {
-          throw new Error('chunk unavailable')
+    try {
+      const controller = createTranslationController(
+        {
+          './extractedTranslations/en/translation.json': async () => ({
+            default: {
+              album: {
+                breadcrumb_aria_label: 'English breadcrumb',
+              },
+            },
+          }),
+          './extractedTranslations/fr/translation.json': async () => {
+            throw new Error('chunk unavailable')
+          },
         },
-      },
-      target
-    )
+        target
+      )
 
-    await controller.apply('fr', () => true)
+      await controller.apply('fr', () => true)
 
-    expect(target.language).toBe('en')
-    expect(target.t('greeting')).toBe('Hello')
+      expect(target.language).toBe('en')
+      expect(target.t('album.breadcrumb_aria_label')).toBe('English breadcrumb')
+    } finally {
+      errorSpy.mockRestore()
+    }
   })
 
   test('does not apply a delayed bundle after its session becomes stale', async () => {
@@ -166,10 +178,7 @@ function clientFor(
     link: new ApolloLink(
       operation =>
         new Observable(observer => {
-          //TODO: How to fix the following type mismatch here?
-          // Error: Argument of type 'string | undefined' is not assignable to parameter of type 'string'.
-          // Type 'undefined' is not assignable to type 'string'.
-          requests.push(operation.operationName)
+          requests.push(operation.operationName ?? '<anonymous>')
           observer.next({
             data: {
               myUserPreferences: {
@@ -254,6 +263,68 @@ describe('useLoadTranslations', () => {
       ),
     })
 
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0))
+    })
+
     expect(requests).not.toContain('siteTranslation')
+  })
+
+  test.each([
+    [['fr-CA', 'de'], 'fr'],
+    [['ko-KR'], 'en'],
+  ])(
+    'selects %s as browser preferences after the account token is cleared',
+    async (preferences, expectedLocale) => {
+      vi.spyOn(navigator, 'languages', 'get').mockReturnValue(preferences)
+      saveTokenCookie('account-token')
+
+      const requests: string[] = []
+      const client = clientFor(requests, LanguageTranslation.German)
+
+      renderHook(() => useLoadTranslations(), {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <ApolloProvider client={client}>{children}</ApolloProvider>
+        ),
+      })
+
+      await waitFor(() => expect(i18n.language).toBe('de'))
+      expect(requests.filter(name => name === 'siteTranslation')).toHaveLength(1)
+
+      act(() => {
+        clearTokenCookie()
+      })
+
+      await waitFor(() => expect(i18n.language).toBe(expectedLocale))
+      expect(requests.filter(name => name === 'siteTranslation')).toHaveLength(1)
+    }
+  )
+
+  test('selects the browser locale after the logout hook is re-enabled', async () => {
+    saveTokenCookie('account-token')
+
+    const requests: string[] = []
+    const client = clientFor(requests, LanguageTranslation.German)
+
+    const { rerender } = renderHook(
+      ({ enabled }) => useLoadTranslations(enabled),
+      {
+        initialProps: { enabled: true },
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <ApolloProvider client={client}>{children}</ApolloProvider>
+        ),
+      }
+    )
+
+    await waitFor(() => expect(i18n.language).toBe('de'))
+
+    rerender({ enabled: false })
+    act(() => {
+      clearTokenCookie()
+    })
+    rerender({ enabled: true })
+
+    await waitFor(() => expect(i18n.language).toBe('fr'))
+    expect(requests.filter(name => name === 'siteTranslation')).toHaveLength(1)
   })
 })

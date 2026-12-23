@@ -1,23 +1,23 @@
-import { useEffect } from 'react'
-import {
-  SiteTranslationQuery,
-  SiteTranslationQueryVariables,
-} from './__generated__/localization'
+import { useEffect, useSyncExternalStore } from 'react'
+import { initReactI18next } from 'react-i18next'
 import { gql, type TypedDocumentNode } from '@apollo/client'
 import { useLazyQuery } from '@apollo/client/react'
 import i18n, {
   type i18n as I18n,
   type TFunction,
 } from 'i18next'
-import { initReactI18next } from 'react-i18next'
-import { LanguageTranslation } from './__generated__/globalTypes'
-import { authToken } from './helpers/authentication'
-import { isNil } from './helpers/utils'
 import type * as mapboxgl from 'mapbox-gl/esm'
+import { authToken, subscribeAuthToken } from './helpers/authentication'
+import { isNil } from './helpers/utils'
 import {
   LANGUAGE_TRANSLATION_TO_LOCALE,
   LANGUAGE_TRANSLATION_TO_MAPBOX_LOCALE,
 } from './helpers/localeDisplayNames'
+import {
+  SiteTranslationQuery,
+  SiteTranslationQueryVariables,
+} from './__generated__/localization'
+import { LanguageTranslation } from './__generated__/globalTypes'
 
 export type TranslationFn = TFunction<'translation'>
 
@@ -58,7 +58,7 @@ export function resolveBrowserLocale(
   }
 
   const lookup = (code: string): string | undefined =>
-    available.get(code.toLowerCase()) //TODO: Don't the codes already stored in lower case? Why call toLowerCase() again?
+    available.get(code.toLowerCase())
 
   for (const preference of preferences) {
     try {
@@ -234,7 +234,12 @@ let map_language: LanguageTranslation | null = null
 
 export const useLoadTranslations = (enabled = true) => {
   const [loadLang, { data }] = useLazyQuery(SITE_TRANSLATION)
-  const token = enabled ? authToken() : undefined
+  const observedToken = useSyncExternalStore(
+    subscribeAuthToken,
+    authToken,
+    () => undefined
+  )
+  const token = enabled ? observedToken : undefined
 
   useEffect(() => {
     // Logout must not start a preference request.
@@ -259,15 +264,14 @@ export const useLoadTranslations = (enabled = true) => {
 
     map_language = isNil(language) ? null : language
 
-    //TODO: Rerite this nested ternary to be more readable. It's hard to follow the logic.
-    const locale = token
-      ? isNil(language)
-        ? 'en'
-        : (LANGUAGE_TRANSLATION_TO_LOCALE[language] ?? 'en')
-      : resolveBrowserLocale(
-        browserLanguagePreferences(),
-        translations.availableLocales
-      )
+    let locale: string
+    if (!token) {
+      locale = resolveBrowserLocale(browserLanguagePreferences(), translations.availableLocales)
+    } else if (isNil(language)) {
+      locale = 'en'
+    } else {
+      locale = LANGUAGE_TRANSLATION_TO_LOCALE[language] ?? 'en'
+    }
 
     const isCurrent = () =>
       !cancelled &&
