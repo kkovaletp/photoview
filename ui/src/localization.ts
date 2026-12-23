@@ -5,9 +5,11 @@ import {
 } from './__generated__/localization'
 import { gql, type TypedDocumentNode } from '@apollo/client'
 import { useLazyQuery } from '@apollo/client/react'
-import i18n from 'i18next'
+import i18n, {
+  type i18n as I18n,
+  type TFunction,
+} from 'i18next'
 import { initReactI18next } from 'react-i18next'
-import type { TFunction } from 'i18next'
 import { LanguageTranslation } from './__generated__/globalTypes'
 import { authToken } from './helpers/authentication'
 import { isNil } from './helpers/utils'
@@ -17,19 +19,185 @@ import {
   LANGUAGE_TRANSLATION_TO_MAPBOX_LOCALE,
 } from './helpers/localeDisplayNames'
 
-//TODO: Derive available locale codes and their loaders from the existing Vite glob. Read navigator.languages in order, or use navigator.language when the list is missing or empty. Ignore malformed tags and use English if the browser provides no supported preference. For each preference, canonicalize with Intl.Locale and check the exact locale, including the same tag without extensions, before trying a base or Chinese match. Accept the first matching preference: fr-CA before de selects fr, unsupported ko-KR before nl-BE selects nl. For Chinese, preserve exact zh-CN, zh-HK, and zh-TW; map explicit Hans to zh-CN and explicit Hant to zh-TW except HK or MO, which map to zh-HK. Without a script, map HK or MO to zh-HK, TW to zh-TW, and other Chinese tags, including bare zh, to zh-CN.
 export type TranslationFn = TFunction<'translation'>
 
+type TranslationModule = {
+  default: Record<string, unknown>
+}
+
+type TranslationModules = Record<
+  string,
+  () => Promise<TranslationModule>
+>
+
 /**
- * Pre-built map of all translation JSON loaders, keyed by the import path.
- * Vite analyses this glob at build time and creates lazy chunks for each locale.
+ * Vite requires a literal glob pattern so it can discover the lazy chunks
+ * at build time.
  */
-const translationModules = import.meta.glob<{ default: Record<string, unknown> }>(
+const translationModules = import.meta.glob<TranslationModule['default']>(
   './extractedTranslations/*/translation.json'
-)
+) as TranslationModules
+
+/**
+ * Match each browser preference completely before trying the next one.
+ *
+ * `availableLocales` comes from the Vite glob, not a second maintained list.
+ */
+export function resolveBrowserLocale(
+  preferences: readonly string[],
+  availableLocales: readonly string[]
+): string {
+  const available = new Map<string, string>()
+
+  for (const code of availableLocales) {
+    try {
+      available.set(new Intl.Locale(code).toString().toLowerCase(), code)
+    } catch {
+      // Ignore a malformed bundle directory name.
+    }
+  }
+
+  const lookup = (code: string): string | undefined =>
+    available.get(code.toLowerCase()) //TODO: Don't the codes already stored in lower case? Why call toLowerCase() again?
+
+  for (const preference of preferences) {
+    try {
+      const locale = new Intl.Locale(preference)
+
+      // Try the complete tag, then the same tag without extensions.
+      const exact = lookup(locale.toString()) ?? lookup(locale.baseName)
+      if (exact) return exact
+
+      if (locale.language === 'zh') {
+        let chineseLocale: string
+
+        if (locale.script === 'Hans') {
+          chineseLocale = 'zh-CN'
+        } else if (locale.script === 'Hant') {
+          chineseLocale =
+            locale.region === 'HK' || locale.region === 'MO'
+              ? 'zh-HK'
+              : 'zh-TW'
+        } else if (locale.region === 'HK' || locale.region === 'MO') {
+          chineseLocale = 'zh-HK'
+        } else if (locale.region === 'TW') {
+          chineseLocale = 'zh-TW'
+        } else {
+          chineseLocale = 'zh-CN'
+        }
+
+        const chineseMatch = lookup(chineseLocale)
+        if (chineseMatch) return chineseMatch
+      } else {
+        const baseMatch = lookup(locale.language)
+        if (baseMatch) return baseMatch
+      }
+    } catch {
+      // Ignore malformed browser language tags.
+    }
+  }
+
+  return lookup('en') ?? 'en'
+}
+
+export function browserLanguagePreferences(): readonly string[] {
+  if (typeof navigator === 'undefined') return []
+
+  if (navigator.languages?.length) return navigator.languages
+  return navigator.language ? [navigator.language] : []
+}
+
+/**
+ * Share in-flight imports and registered resources between effect runs.
+ * The target parameter also allows tests to use an isolated i18next instance.
+ */
+export function createTranslationController(
+  modules: TranslationModules,
+  target: I18n
+) {
+  const loaders = new Map<string, () => Promise<TranslationModule>>()
+
+  for (const [path, loader] of Object.entries(modules)) {
+    const match =
+      /^\.\/extractedTranslations\/([^/]+)\/translation\.json$/.exec(path)
+    if (match) loaders.set(match[1], loader)
+  }
+
+  const pending = new Map<string, Promise<void>>()
+
+  function loadBundle(locale: string): Promise<void> {
+    if (target.hasResourceBundle(locale, 'translation')) {
+      return Promise.resolve()
+    }
+
+    const existing = pending.get(locale)
+    if (existing) return existing
+
+    const loader = loaders.get(locale)
+    if (!loader) {
+      return Promise.reject(new Error(`No translation bundle for ${locale}`))
+    }
+
+    const work = loader()
+      .then(module => {
+        // Another consumer may have registered the bundle while it loaded.
+        if (!target.hasResourceBundle(locale, 'translation')) {
+          target.addResourceBundle(
+            locale,
+            'translation',
+            module.default,
+            true,
+            true
+          )
+        }
+      })
+      .finally(() => {
+        pending.delete(locale)
+      })
+
+    pending.set(locale, work)
+    return work
+  }
+
+  async function apply(
+    locale: string,
+    isCurrent: () => boolean
+  ): Promise<void> {
+    const english = loadBundle('en')
+    const selected = locale === 'en' ? english : loadBundle(locale)
+
+    const [englishResult, selectedResult] = await Promise.allSettled([
+      english,
+      selected,
+    ])
+
+    if (!isCurrent()) return
+
+    if (englishResult.status === 'rejected') {
+      console.error('Failed to load English translation bundle', englishResult.reason)
+    }
+
+    if (locale !== 'en' && selectedResult.status === 'rejected') {
+      console.error('Failed to load translation bundle', locale, selectedResult.reason)
+    }
+
+    const selectedLocale =
+      selectedResult.status === 'fulfilled' ? locale : 'en'
+
+    await target.changeLanguage(selectedLocale)
+  }
+
+  return {
+    availableLocales: [...loaders.keys()],
+    apply,
+  }
+}
+
+const translations = createTranslationController(translationModules, i18n)
+let localizationReady: Promise<unknown> = Promise.resolve()
 
 export function setupLocalization(): void {
-  i18n
+  localizationReady = i18n
     .use(initReactI18next)
     .init({
       lng: 'en',
@@ -45,7 +213,9 @@ export function setupLocalization(): void {
         useSuspense: import.meta.env.PROD,
       },
     })
-    .catch(err => console.error('Failed to setup localization', err))
+    .catch(err => {
+      console.error('Failed to setup localization', err)
+    })
 }
 
 const SITE_TRANSLATION: TypedDocumentNode<
@@ -59,61 +229,65 @@ const SITE_TRANSLATION: TypedDocumentNode<
     }
   }
 `
-let map_language: LanguageTranslation | null
+
+let map_language: LanguageTranslation | null = null
+
 export const useLoadTranslations = (enabled = true) => {
   const [loadLang, { data }] = useLazyQuery(SITE_TRANSLATION)
   const token = enabled ? authToken() : undefined
 
   useEffect(() => {
-    // Recheck the cookie because another effect can remove it after render.
-    if (!token || !authToken()) {
-      map_language = null
-      void i18n.changeLanguage('en').catch((error: unknown) => {
-        console.error('Failed to switch application language to English', error)
-      })
-      return
-    }
-    loadLang().catch(err => console.error('Failed to load user language', err))
-  }, [token, loadLang])
+    // Logout must not start a preference request.
+    if (!enabled || !token || authToken() !== token) return
+
+    void loadLang().catch(err => {
+      console.error('Failed to load user language', err)
+    })
+  }, [enabled, token, loadLang])
 
   useEffect(() => {
-    if (!token || !authToken()) return
-
-    const language = data?.myUserPreferences.language
-    if (isNil(language)) {
+    if (!enabled) {
       map_language = null
-      void i18n.changeLanguage('en').catch((error: unknown) => {
-        console.error('Failed to switch application language to English', error)
-      })
       return
     }
 
+    // The cookie may have changed after render but before the effect ran.
+    if (token ? authToken() !== token : Boolean(authToken())) return
+
     let cancelled = false
-    map_language = language
+    const language = token ? data?.myUserPreferences.language : null
 
-    const locale = LANGUAGE_TRANSLATION_TO_LOCALE[language] ?? 'en'
-    const loader =
-      translationModules[`./extractedTranslations/${locale}/translation.json`] ??
-      translationModules['./extractedTranslations/en/translation.json']
+    map_language = isNil(language) ? null : language
 
-    loader()
-      .then(mod => {
-        // Do not apply a bundle from a previous route or authenticated user.
-        if (cancelled || authToken() !== token) return
+    //TODO: Rerite this nested ternary to be more readable. It's hard to follow the logic.
+    const locale = token
+      ? isNil(language)
+        ? 'en'
+        : (LANGUAGE_TRANSLATION_TO_LOCALE[language] ?? 'en')
+      : resolveBrowserLocale(
+        browserLanguagePreferences(),
+        translations.availableLocales
+      )
 
-        i18n.addResourceBundle(locale, 'translation', mod.default)
-        return i18n.changeLanguage(locale)
+    const isCurrent = () =>
+      !cancelled &&
+      (token ? authToken() === token : !authToken())
+
+    void localizationReady
+      .then(() => {
+        if (!isCurrent()) return
+        return translations.apply(locale, isCurrent)
       })
-      .catch(err => {
-        if (!cancelled) {
-          console.error('Failed to load translation bundle', locale, err)
+      .catch((error: unknown) => {
+        if (isCurrent()) {
+          console.error('Failed to change application language', error)
         }
       })
 
     return () => {
       cancelled = true
     }
-  }, [token, data?.myUserPreferences.language])
+  }, [enabled, token, data?.myUserPreferences.language])
 }
 
 export const SetMapLanguages = (map: mapboxgl.Map) => {
