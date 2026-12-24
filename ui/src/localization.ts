@@ -1,7 +1,7 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { initReactI18next } from 'react-i18next'
 import { gql, type TypedDocumentNode } from '@apollo/client'
-import { useLazyQuery } from '@apollo/client/react'
+import { useApolloClient, useFragment, useLazyQuery } from '@apollo/client/react'
 import i18n, {
   type i18n as I18n,
   type TFunction,
@@ -230,10 +230,22 @@ const SITE_TRANSLATION: TypedDocumentNode<
   }
 `
 
+const USER_PREFERENCE_LANGUAGE: TypedDocumentNode<
+  SiteTranslationQuery['myUserPreferences']
+> = gql`
+  fragment LocalizationUserPreference on UserPreferences {
+    id
+    language
+  }
+`
+
 let map_language: LanguageTranslation | null = null
 
 export const useLoadTranslations = (enabled = true) => {
-  const [loadLang, { data }] = useLazyQuery(SITE_TRANSLATION)
+  const client = useApolloClient()
+  const [loadLang] = useLazyQuery(SITE_TRANSLATION, {
+    fetchPolicy: 'no-cache',
+  })
   const observedToken = useSyncExternalStore(
     subscribeAuthToken,
     authToken,
@@ -241,14 +253,71 @@ export const useLoadTranslations = (enabled = true) => {
   )
   const token = enabled ? observedToken : undefined
 
-  useEffect(() => {
-    // Logout must not start a preference request.
-    if (!enabled || !token || authToken() !== token) return
+  const [account, setAccount] = useState<{
+    token: string
+    preferenceId: string
+  } | null>(null)
 
-    void loadLang().catch(err => {
-      console.error('Failed to load user language', err)
+  const preferenceId =
+    token && account?.token === token ? account.preferenceId : null
+
+  const preference = useFragment({
+    fragment: USER_PREFERENCE_LANGUAGE,
+    from: preferenceId
+      ? { __typename: 'UserPreferences', id: preferenceId }
+      : null,
+  })
+
+  useEffect(() => {
+    let cancelled = false
+    setAccount(null)
+
+    if (!enabled || !token || authToken() !== token) {
+      return () => {
+        cancelled = true
+      }
+    }
+
+    void loadLang({
+      // Do not join a request that started under a different account.
+      context: { queryDeduplication: false },
     })
-  }, [enabled, token, loadLang])
+      .then(result => {
+        if (cancelled || authToken() !== token) return
+
+        const userPreferences = result.data?.myUserPreferences
+        if (!userPreferences) return
+
+        // Only publish a response after checking the token that requested it.
+        // Writing the query also keeps the Settings query in sync.
+        client.cache.writeQuery({
+          query: SITE_TRANSLATION,
+          data: {
+            __typename: 'Query',
+            myUserPreferences: userPreferences,
+          },
+        })
+
+        setAccount({
+          token,
+          preferenceId: userPreferences.id,
+        })
+      })
+      .catch((error: unknown) => {
+        if (!cancelled && authToken() === token) {
+          console.error('Failed to load user language', error)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [client, enabled, loadLang, token])
+
+  const language =
+    token && preferenceId && preference.complete
+      ? preference.data.language
+      : null
 
   useEffect(() => {
     if (!enabled) {
@@ -256,17 +325,17 @@ export const useLoadTranslations = (enabled = true) => {
       return
     }
 
-    // The cookie may have changed after render but before the effect ran.
     if (token ? authToken() !== token : Boolean(authToken())) return
 
     let cancelled = false
-    const language = token ? data?.myUserPreferences.language : null
-
     map_language = isNil(language) ? null : language
 
     let locale: string
     if (!token) {
-      locale = resolveBrowserLocale(browserLanguagePreferences(), translations.availableLocales)
+      locale = resolveBrowserLocale(
+        browserLanguagePreferences(),
+        translations.availableLocales
+      )
     } else if (isNil(language)) {
       locale = 'en'
     } else {
@@ -274,8 +343,7 @@ export const useLoadTranslations = (enabled = true) => {
     }
 
     const isCurrent = () =>
-      !cancelled &&
-      (token ? authToken() === token : !authToken())
+      !cancelled && (token ? authToken() === token : !authToken())
 
     void localizationReady
       .then(() => {
@@ -291,7 +359,7 @@ export const useLoadTranslations = (enabled = true) => {
     return () => {
       cancelled = true
     }
-  }, [enabled, token, data?.myUserPreferences.language])
+  }, [enabled, token, language])
 }
 
 export const SetMapLanguages = (map: mapboxgl.Map) => {

@@ -11,6 +11,7 @@ import i18n from 'i18next'
 import { Observable } from 'rxjs'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
+  authToken,
   clearTokenCookie,
   saveTokenCookie,
 } from './helpers/authentication'
@@ -157,6 +158,38 @@ describe('translation controller', () => {
     await oldRequest
 
     expect(target.language).toBe('de')
+  })
+
+  test('keeps inline defaults usable when English and selected imports fail', async () => {
+    const target = i18n.createInstance()
+    await target.init({ lng: 'en', fallbackLng: 'en' })
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => { })
+
+    try {
+      const controller = createTranslationController(
+        {
+          './extractedTranslations/en/translation.json': async () => {
+            throw new Error('English chunk unavailable')
+          },
+          './extractedTranslations/fr/translation.json': async () => {
+            throw new Error('French chunk unavailable')
+          },
+        },
+        target
+      )
+
+      await controller.apply('fr', () => true)
+
+      expect(target.language).toBe('en')
+      expect(
+        target.t('login_page.welcome', {
+          defaultValue: 'Inline welcome',
+        })
+      ).toBe('Inline welcome')
+      expect(errorSpy).toHaveBeenCalled()
+    } finally {
+      errorSpy.mockRestore()
+    }
   })
 })
 
@@ -323,6 +356,150 @@ describe('useLoadTranslations', () => {
       clearTokenCookie()
     })
     rerender({ enabled: true })
+
+    await waitFor(() => expect(i18n.language).toBe('fr'))
+    expect(requests.filter(name => name === 'siteTranslation')).toHaveLength(1)
+  })
+
+  test('uses English until the new account preference arrives', async () => {
+    saveTokenCookie('account-a')
+
+    const requests: string[] = []
+    let finishAccountB: (() => void) | undefined
+
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: new ApolloLink(
+        () =>
+          new Observable(observer => {
+            const requestToken = authToken()
+            requests.push(requestToken ?? 'guest')
+
+            const finish = (
+              id: string,
+              language: LanguageTranslation
+            ) => {
+              observer.next({
+                data: {
+                  myUserPreferences: {
+                    __typename: 'UserPreferences',
+                    id,
+                    language,
+                  },
+                },
+              })
+              observer.complete()
+            }
+
+            if (requestToken === 'account-a') {
+              finish('a', LanguageTranslation.German)
+            } else if (requestToken === 'account-b') {
+              finishAccountB = () => finish('b', LanguageTranslation.Dutch)
+            }
+          })
+      ),
+    })
+
+    renderHook(() => useLoadTranslations(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <ApolloProvider client={client}>{children}</ApolloProvider>
+      ),
+    })
+
+    await waitFor(() => expect(i18n.language).toBe('de'))
+    const changeLanguage = vi.spyOn(i18n, 'changeLanguage')
+
+    act(() => {
+      saveTokenCookie('account-b')
+    })
+
+    await waitFor(() => expect(finishAccountB).toBeDefined())
+    await waitFor(() => expect(i18n.language).toBe('en'))
+    expect(changeLanguage).not.toHaveBeenCalledWith('de')
+
+    await act(async () => {
+      finishAccountB?.()
+    })
+
+    await waitFor(() => expect(i18n.language).toBe('nl'))
+    expect(requests).toEqual(['account-a', 'account-b'])
+  })
+
+  test('ignores a delayed preference response from the previous account', async () => {
+    saveTokenCookie('account-a')
+
+    const replies = new Map<string, () => void>()
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: new ApolloLink(
+        () =>
+          new Observable(observer => {
+            const requestToken = authToken()
+            if (!requestToken) return
+
+            replies.set(requestToken, () => {
+              observer.next({
+                data: {
+                  myUserPreferences: {
+                    __typename: 'UserPreferences',
+                    id: requestToken,
+                    language:
+                      requestToken === 'account-a'
+                        ? LanguageTranslation.Dutch
+                        : LanguageTranslation.German,
+                  },
+                },
+              })
+              observer.complete()
+            })
+          })
+      ),
+    })
+
+    renderHook(() => useLoadTranslations(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <ApolloProvider client={client}>{children}</ApolloProvider>
+      ),
+    })
+
+    await waitFor(() => expect(replies.has('account-a')).toBe(true))
+
+    act(() => {
+      saveTokenCookie('account-b')
+    })
+
+    await waitFor(() => expect(replies.has('account-b')).toBe(true))
+
+    await act(async () => {
+      replies.get('account-b')?.()
+    })
+    await waitFor(() => expect(i18n.language).toBe('de'))
+
+    await act(async () => {
+      replies.get('account-a')?.()
+    })
+    expect(i18n.language).toBe('de')
+  })
+
+  test('selects the browser locale after an external cookie removal', async () => {
+    saveTokenCookie('account-token')
+
+    const requests: string[] = []
+    const client = clientFor(requests, LanguageTranslation.German)
+
+    renderHook(() => useLoadTranslations(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <ApolloProvider client={client}>{children}</ApolloProvider>
+      ),
+    })
+
+    await waitFor(() => expect(i18n.language).toBe('de'))
+
+    act(() => {
+      // Simulate a cookie change that did not call clearTokenCookie in this tab.
+      document.cookie = '***REDACTED_SECRET_ASSIGNMENT***'
+      window.dispatchEvent(new Event('focus'))
+    })
 
     await waitFor(() => expect(i18n.language).toBe('fr'))
     expect(requests.filter(name => name === 'siteTranslation')).toHaveLength(1)

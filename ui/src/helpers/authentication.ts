@@ -73,8 +73,27 @@ const authTokenListeners = new Set<() => void>()
 export function subscribeAuthToken(listener: () => void): () => void {
   authTokenListeners.add(listener)
 
+  if (typeof window === 'undefined') {
+    return () => {
+      authTokenListeners.delete(listener)
+    }
+  }
+
+  // Cookies can also change in another tab or expire without using these helpers.
+  const refresh = () => listener()
+  const refreshWhenVisible = () => {
+    if (document.visibilityState === 'visible') refresh()
+  }
+
+  window.addEventListener('focus', refresh)
+  document.addEventListener('visibilitychange', refreshWhenVisible)
+  const interval = window.setInterval(refresh, 1000)
+
   return () => {
     authTokenListeners.delete(listener)
+    window.removeEventListener('focus', refresh)
+    document.removeEventListener('visibilitychange', refreshWhenVisible)
+    window.clearInterval(interval)
   }
 }
 
