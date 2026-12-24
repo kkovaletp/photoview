@@ -3,10 +3,18 @@ import { MockedProvider } from '@apollo/client/testing/react'
 import { MemoryRouter } from 'react-router'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, test, vi } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
+import {
+  clearTokenCookie,
+  saveTokenCookie,
+} from '../../helpers/authentication'
 import { LanguageTranslation } from '../../__generated__/globalTypes'
 import { renderWithProviders } from '../../helpers/testUtils'
 import UserPreferences from './UserPreferences'
+
+afterEach(() => {
+  clearTokenCookie()
+})
 
 const MY_USER_PREFERENCES = gql`
   query myUserPreferences {
@@ -27,6 +35,7 @@ const CHANGE_USER_PREFERENCES = gql`
 `
 
 test('updates the selected language with the requested mutation variables', async () => {
+  saveTokenCookie('settings-[REDACTED]')
   const user = userEvent.setup()
   const mutationResult = vi.fn(() => ({
     data: {

@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@apollo/client/react'
+import { useApolloClient, useMutation, useQuery } from '@apollo/client/react'
 import { gql, type TypedDocumentNode } from '@apollo/client'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
@@ -23,7 +23,11 @@ import {
   ChangeUserPreferencesMutation,
   ChangeUserPreferencesMutationVariables,
 } from './__generated__/UserPreferences'
-import { TranslationFn } from '../../localization'
+import {
+  notifyLanguagePreferenceSaved,
+  type TranslationFn,
+} from '../../localization'
+import { authToken } from '../../helpers/authentication'
 import { changeTheme, getTheme } from '../../theme'
 
 const languagePreferences = (
@@ -96,6 +100,7 @@ const UserPreferencesWrapper = styled.div`
 
 const UserPreferences = () => {
   const { t } = useTranslation()
+  const client = useApolloClient()
   const [theme, setTheme] = useState(getTheme())
 
   const changeStateTheme = (value: string) => {
@@ -103,10 +108,15 @@ const UserPreferences = () => {
     setTheme(value)
   }
 
-  const { data } = useQuery(MY_USER_PREFERENCES)
+  const { data, loading: loadingPreferences } = useQuery(MY_USER_PREFERENCES)
 
-  const [changePrefs, { loading: loadingPrefs, error }] = useMutation(CHANGE_USER_PREFERENCES,
-    { errorPolicy: 'all' }
+  const [changePrefs, { loading: loadingPrefs, error }] = useMutation(
+    CHANGE_USER_PREFERENCES,
+    {
+      errorPolicy: 'all',
+      // Write the result only after checking the account token.
+      fetchPolicy: 'no-cache',
+    }
   )
 
   const sortedLanguagePrefs = useMemo(
@@ -146,16 +156,36 @@ const UserPreferences = () => {
         )}
         items={sortedLanguagePrefs}
         setSelected={language => {
-          changePrefs({
+          const requestToken = authToken()
+          if (!requestToken) return
+
+          void changePrefs({
             variables: {
-              language: language,
+              language,
             },
-          }).catch(error => {
-            console.error('Failed to change user preferences', error)
           })
+            .then(result => {
+              if (authToken() !== requestToken || result.error) return
+
+              const preference = result.data?.changeUserPreferences
+              if (!preference) return
+
+              client.cache.writeQuery({
+                query: MY_USER_PREFERENCES,
+                data: {
+                  __typename: 'Query',
+                  myUserPreferences: preference,
+                },
+              })
+
+              notifyLanguagePreferenceSaved(requestToken, preference.id)
+            })
+            .catch((error: unknown) => {
+              console.error('Failed to change user preferences', error)
+            })
         }}
         selected={data?.myUserPreferences.language || undefined}
-        disabled={loadingPrefs}
+        disabled={loadingPrefs || loadingPreferences}
       />
       <label htmlFor="user_pref_change_theme_field">
         <InputLabelTitle>
