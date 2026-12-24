@@ -6,12 +6,24 @@ import {
   gql,
 } from '@apollo/client'
 import { ApolloProvider } from '@apollo/client/react'
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router'
 import i18n from 'i18next'
 import { Observable } from 'rxjs'
+import Cookies from 'js-cookie'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import UserPreferences from './Pages/SettingsPage/UserPreferences'
 import {
   authToken,
+  buildCookieOptions,
   clearTokenCookie,
   saveTokenCookie,
 } from './helpers/authentication'
@@ -494,14 +506,185 @@ describe('useLoadTranslations', () => {
     })
 
     await waitFor(() => expect(i18n.language).toBe('de'))
+    expect(authToken()).toBe('account-token')
 
     act(() => {
-      // Simulate a cookie change that did not call clearTokenCookie in this tab.
-      document.cookie = '***REDACTED_SECRET_ASSIGNMENT***'
+      // Simulate cookie removal without notifying this tab's listeners.
+      Cookies.remove('[REDACTED]', buildCookieOptions())
+      expect(authToken()).toBeUndefined()
       window.dispatchEvent(new Event('focus'))
     })
 
     await waitFor(() => expect(i18n.language).toBe('fr'))
     expect(requests.filter(name => name === 'siteTranslation')).toHaveLength(1)
+  })
+
+  test('retries a failed preference request and observes later updates', async () => {
+    saveTokenCookie('account-token')
+    vi.spyOn(console, 'error').mockImplementation(() => { })
+
+    let attempts = 0
+
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: new ApolloLink(
+        () =>
+          new Observable(observer => {
+            attempts += 1
+
+            if (attempts === 1) {
+              observer.error(new Error('Temporary preference failure'))
+              return
+            }
+
+            observer.next({
+              data: {
+                myUserPreferences: {
+                  __typename: 'UserPreferences',
+                  id: '1',
+                  language: LanguageTranslation.German,
+                },
+              },
+            })
+            observer.complete()
+          })
+      ),
+    })
+
+    renderHook(() => useLoadTranslations(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <ApolloProvider client={client}>{children}</ApolloProvider>
+      ),
+    })
+
+    await waitFor(() => expect(i18n.language).toBe('de'), {
+      timeout: 4000,
+    })
+    expect(attempts).toBe(2)
+
+    act(() => {
+      client.cache.writeQuery({
+        query: SITE_TRANSLATION,
+        data: {
+          myUserPreferences: {
+            __typename: 'UserPreferences',
+            id: '1',
+            language: LanguageTranslation.Dutch,
+          },
+        },
+      })
+    })
+
+    await waitFor(() => expect(i18n.language).toBe('nl'))
+  })
+
+  test('keeps a successful Settings save when an older retry returns', async () => {
+    saveTokenCookie('account-token')
+    vi.spyOn(console, 'error').mockImplementation(() => { })
+
+    let attempts = 0
+    let finishRetry: (() => void) | undefined
+
+    const client = new ApolloClient({
+      cache: new InMemoryCache(),
+      link: new ApolloLink(
+        operation =>
+          new Observable(observer => {
+            if (operation.operationName === 'siteTranslation') {
+              attempts += 1
+
+              if (attempts === 1) {
+                observer.error(new Error('Temporary preference failure'))
+                return
+              }
+
+              finishRetry = () => {
+                observer.next({
+                  data: {
+                    myUserPreferences: {
+                      __typename: 'UserPreferences',
+                      id: '1',
+                      language: LanguageTranslation.German,
+                    },
+                  },
+                })
+                observer.complete()
+              }
+              return
+            }
+
+            if (operation.operationName === 'myUserPreferences') {
+              observer.next({
+                data: {
+                  myUserPreferences: {
+                    __typename: 'UserPreferences',
+                    id: '1',
+                    language: LanguageTranslation.English,
+                  },
+                },
+              })
+              observer.complete()
+              return
+            }
+
+            if (operation.operationName === 'changeUserPreferences') {
+              observer.next({
+                data: {
+                  changeUserPreferences: {
+                    __typename: 'UserPreferences',
+                    id: '1',
+                    language: LanguageTranslation.Dutch,
+                  },
+                },
+              })
+              observer.complete()
+              return
+            }
+
+            observer.error(new Error('Unexpected operation'))
+          })
+      ),
+    })
+
+    const LanguageLoader = () => {
+      useLoadTranslations()
+      return null
+    }
+
+    const user = userEvent.setup()
+
+    render(
+      <ApolloProvider client={client}>
+        <MemoryRouter>
+          <LanguageLoader />
+          <UserPreferences />
+        </MemoryRouter>
+      </ApolloProvider>
+    )
+
+    const languageSelect = await screen.findByRole('combobox', {
+      name: /Website language/i,
+    })
+
+    await waitFor(() =>
+      expect(languageSelect).toHaveValue(LanguageTranslation.English)
+    )
+    await waitFor(() => expect(finishRetry).toBeDefined(), {
+      timeout: 4000,
+    })
+
+    await user.selectOptions(languageSelect, LanguageTranslation.Dutch)
+    await waitFor(() => expect(i18n.language).toBe('nl'))
+
+    await act(async () => {
+      finishRetry?.()
+    })
+
+    expect(i18n.language).toBe('nl')
+    expect(
+      client.cache.readQuery<{ myUserPreferences: { language: LanguageTranslation } }>({
+        query: SITE_TRANSLATION,
+      })?.myUserPreferences.language
+    ).toBe(LanguageTranslation.Dutch)
   })
 })

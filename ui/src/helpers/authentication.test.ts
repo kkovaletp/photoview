@@ -9,6 +9,7 @@ import {
   clearSharePassword,
   getSharePassword,
   validateDomain,
+  subscribeAuthToken,
 } from './authentication'
 
 function resetCookies() {
@@ -374,5 +375,190 @@ describe('helpers/authentication', () => {
 
       cookiesRemoveSpy.mockRestore()
     })
+  })
+})
+
+describe('subscribeAuthToken', () => {
+  const subscriptions: Array<() => void> = []
+
+  function subscribe(listener: () => void) {
+    const unsubscribe = subscribeAuthToken(listener)
+    subscriptions.push(unsubscribe)
+    return unsubscribe
+  }
+
+  beforeEach(() => {
+    resetCookies()
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    for (const unsubscribe of subscriptions.splice(0)) {
+      unsubscribe()
+    }
+
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+    resetCookies()
+  })
+
+  test('shares resources and stops them after the last subscription', () => {
+    const addWindowListener = vi.spyOn(window, 'addEventListener')
+    const removeWindowListener = vi.spyOn(window, 'removeEventListener')
+    const addDocumentListener = vi.spyOn(document, 'addEventListener')
+    const removeDocumentListener = vi.spyOn(document, 'removeEventListener')
+    const setIntervalSpy = vi.spyOn(window, 'setInterval')
+    const clearIntervalSpy = vi.spyOn(window, 'clearInterval')
+
+    const first = vi.fn()
+    const second = vi.fn()
+    const unsubscribeFirst = subscribe(first)
+    const unsubscribeSecond = subscribe(second)
+
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1)
+    expect(setIntervalSpy).toHaveBeenCalledWith(expect.any(Function), 1000)
+
+    expect(addWindowListener).toHaveBeenCalledTimes(1)
+    expect(addDocumentListener).toHaveBeenCalledTimes(1)
+
+    expect(addWindowListener.mock.calls[0]).toEqual([
+      'focus',
+      expect.any(Function),
+    ])
+    expect(addDocumentListener.mock.calls[0]).toEqual([
+      'visibilitychange',
+      expect.any(Function),
+    ])
+
+    const focusListener = addWindowListener.mock.calls[0]?.[1]
+    const visibilityListener = addDocumentListener.mock.calls[0]?.[1]
+
+    saveTokenCookie('first-token')
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).toHaveBeenCalledTimes(1)
+
+    unsubscribeFirst()
+    unsubscribeFirst()
+
+    expect(clearIntervalSpy).not.toHaveBeenCalled()
+    expect(removeWindowListener).not.toHaveBeenCalled()
+    expect(removeDocumentListener).not.toHaveBeenCalled()
+
+    saveTokenCookie('second-token')
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).toHaveBeenCalledTimes(2)
+
+    unsubscribeSecond()
+
+    expect(clearIntervalSpy).toHaveBeenCalledTimes(1)
+    expect(clearIntervalSpy).toHaveBeenCalledWith(
+      setIntervalSpy.mock.results[0].value
+    )
+    expect(removeWindowListener).toHaveBeenCalledWith('focus', focusListener)
+    expect(removeDocumentListener).toHaveBeenCalledWith(
+      'visibilitychange',
+      visibilityListener
+    )
+  })
+
+  test('notifies immediately for changes made by cookie helpers', () => {
+    const listener = vi.fn()
+    subscribe(listener)
+
+    clearTokenCookie()
+    expect(listener).not.toHaveBeenCalled()
+
+    saveTokenCookie('account-token')
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    saveTokenCookie('account-token')
+    window.dispatchEvent(new Event('focus'))
+    vi.advanceTimersByTime(1000)
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    clearTokenCookie()
+    expect(listener).toHaveBeenCalledTimes(2)
+
+    clearTokenCookie()
+    expect(listener).toHaveBeenCalledTimes(2)
+  })
+
+  test('detects external changes by polling, focus, and visibility', () => {
+    const listener = vi.fn()
+    const visibility = vi
+      .spyOn(document, 'visibilityState', 'get')
+      .mockReturnValue('hidden')
+
+    subscribe(listener)
+
+    Cookies.set('[REDACTED]', 'external-one', { path: '/' })
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(listener).not.toHaveBeenCalled()
+
+    vi.advanceTimersByTime(1000)
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(1000)
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    Cookies.remove('[REDACTED]', { path: '/' })
+    window.dispatchEvent(new Event('focus'))
+    expect(listener).toHaveBeenCalledTimes(2)
+
+    Cookies.set('[REDACTED]', 'external-two', { path: '/' })
+    visibility.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(listener).toHaveBeenCalledTimes(3)
+
+    window.dispatchEvent(new Event('focus'))
+    vi.advanceTimersByTime(1000)
+    expect(listener).toHaveBeenCalledTimes(3)
+  })
+
+  test('does not reset the observed value when another listener subscribes', () => {
+    saveTokenCookie('first-token')
+
+    const first = vi.fn()
+    const second = vi.fn()
+    subscribe(first)
+
+    Cookies.set('[REDACTED]', 'second-token', { path: '/' })
+    subscribe(second)
+
+    vi.advanceTimersByTime(1000)
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).toHaveBeenCalledTimes(1)
+  })
+
+  test('treats repeated subscriptions of one callback independently', () => {
+    const listener = vi.fn()
+    const unsubscribeFirst = subscribe(listener)
+    const unsubscribeSecond = subscribe(listener)
+
+    unsubscribeFirst()
+    saveTokenCookie('account-token')
+    expect(listener).toHaveBeenCalledTimes(1)
+
+    unsubscribeSecond()
+    clearTokenCookie()
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  test('starts a new observation from the current cookie value', () => {
+    const first = vi.fn()
+    const unsubscribe = subscribe(first)
+
+    unsubscribe()
+    Cookies.set('[REDACTED]', 'changed-while-unsubscribed', { path: '/' })
+
+    const second = vi.fn()
+    subscribe(second)
+    window.dispatchEvent(new Event('focus'))
+    vi.advanceTimersByTime(1000)
+
+    expect(second).not.toHaveBeenCalled()
+
+    clearTokenCookie()
+    expect(second).toHaveBeenCalledTimes(1)
   })
 })

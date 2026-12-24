@@ -14,6 +14,7 @@ import {
   LANGUAGE_TRANSLATION_TO_MAPBOX_LOCALE,
 } from './helpers/localeDisplayNames'
 import {
+  LocalizationUserPreferenceFragment,
   SiteTranslationQuery,
   SiteTranslationQueryVariables,
 } from './__generated__/localization'
@@ -231,13 +232,26 @@ const SITE_TRANSLATION: TypedDocumentNode<
 `
 
 const USER_PREFERENCE_LANGUAGE: TypedDocumentNode<
-  SiteTranslationQuery['myUserPreferences']
+  LocalizationUserPreferenceFragment
 > = gql`
   fragment LocalizationUserPreference on UserPreferences {
     id
     language
   }
 `
+
+type LanguageSaveListener = (token: string, preferenceId: string) => void
+
+const languageSaveListeners = new Set<LanguageSaveListener>()
+
+export function notifyLanguagePreferenceSaved(
+  token: string,
+  preferenceId: string
+): void {
+  for (const listener of languageSaveListeners) {
+    listener(token, preferenceId)
+  }
+}
 
 let map_language: LanguageTranslation | null = null
 
@@ -269,27 +283,60 @@ export const useLoadTranslations = (enabled = true) => {
   })
 
   useEffect(() => {
-    let cancelled = false
     setAccount(null)
 
-    if (!enabled || !token || authToken() !== token) {
-      return () => {
-        cancelled = true
+    if (!enabled || !token || authToken() !== token) return
+
+    const requestToken = token
+    let cancelled = false
+    let completed = false
+    let generation = 0
+    let retryDelay = 1000
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+
+    const isCurrent = () =>
+      !cancelled && authToken() === requestToken
+
+    const onLanguageSaved: LanguageSaveListener = (
+      savedToken,
+      preferenceId
+    ) => {
+      if (!isCurrent() || savedToken !== requestToken) return
+
+      // Ignore any preference request that started before this save.
+      generation += 1
+      completed = true
+
+      if (retryTimer !== undefined) {
+        clearTimeout(retryTimer)
+        retryTimer = undefined
       }
+
+      setAccount({ token: requestToken, preferenceId })
     }
 
-    void loadLang({
-      // Do not join a request that started under a different account.
-      context: { queryDeduplication: false },
-    })
-      .then(result => {
-        if (cancelled || authToken() !== token) return
+    languageSaveListeners.add(onLanguageSaved)
+
+    const requestPreferences = async (): Promise<void> => {
+      if (!isCurrent() || completed) return
+
+      const requestGeneration = generation
+
+      try {
+        const result = await loadLang({
+          // Do not join a request that started under another account.
+          context: { queryDeduplication: false },
+        })
+
+        if (!isCurrent() || requestGeneration !== generation) return
+        if (result.error) throw result.error
 
         const userPreferences = result.data?.myUserPreferences
-        if (!userPreferences) return
+        if (!userPreferences) {
+          throw new Error('User preferences were not returned')
+        }
 
-        // Only publish a response after checking the token that requested it.
-        // Writing the query also keeps the Settings query in sync.
+        // Publish only a response for the current account.
         client.cache.writeQuery({
           query: SITE_TRANSLATION,
           data: {
@@ -298,19 +345,40 @@ export const useLoadTranslations = (enabled = true) => {
           },
         })
 
+        completed = true
         setAccount({
-          token,
+          token: requestToken,
           preferenceId: userPreferences.id,
         })
-      })
-      .catch((error: unknown) => {
-        if (!cancelled && authToken() === token) {
-          console.error('Failed to load user language', error)
+      } catch (error: unknown) {
+        if (
+          !isCurrent() ||
+          completed ||
+          requestGeneration !== generation
+        ) {
+          return
         }
-      })
+
+        console.error('Failed to load user language', error)
+
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined
+          void requestPreferences()
+        }, retryDelay)
+
+        retryDelay = Math.min(retryDelay * 2, 30_000)
+      }
+    }
+
+    void requestPreferences()
 
     return () => {
       cancelled = true
+      languageSaveListeners.delete(onLanguageSaved)
+
+      if (retryTimer !== undefined) {
+        clearTimeout(retryTimer)
+      }
     }
   }, [client, enabled, loadLang, token])
 

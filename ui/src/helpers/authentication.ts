@@ -70,36 +70,68 @@ export function endIntentionalLogout() {
 
 const authTokenListeners = new Set<() => void>()
 
-export function subscribeAuthToken(listener: () => void): () => void {
-  authTokenListeners.add(listener)
+let lastObservedAuthToken: string | undefined
+let authTokenPollInterval: number | undefined
 
-  if (typeof window === 'undefined') {
-    return () => {
-      authTokenListeners.delete(listener)
-    }
-  }
+function notifyAuthTokenListenersIfChanged(): void {
+  if (authTokenListeners.size === 0) return
 
-  // Cookies can also change in another tab or expire without using these helpers.
-  const refresh = () => listener()
-  const refreshWhenVisible = () => {
-    if (document.visibilityState === 'visible') refresh()
-  }
+  const currentToken = authToken()
+  if (currentToken === lastObservedAuthToken) return
 
-  window.addEventListener('focus', refresh)
-  document.addEventListener('visibilitychange', refreshWhenVisible)
-  const interval = window.setInterval(refresh, 1000)
+  lastObservedAuthToken = currentToken
 
-  return () => {
-    authTokenListeners.delete(listener)
-    window.removeEventListener('focus', refresh)
-    document.removeEventListener('visibilitychange', refreshWhenVisible)
-    window.clearInterval(interval)
+  for (const listener of authTokenListeners) {
+    listener()
   }
 }
 
-function notifyAuthTokenListeners(): void {
-  for (const listener of authTokenListeners) {
-    listener()
+function refreshAuthTokenWhenVisible(): void {
+  if (document.visibilityState === 'visible') {
+    notifyAuthTokenListenersIfChanged()
+  }
+}
+
+export function subscribeAuthToken(listener: () => void): () => void {
+  // Use a separate entry for each subscription, even if callbacks are shared.
+  const subscription = () => listener()
+  authTokenListeners.add(subscription)
+
+  if (authTokenListeners.size === 1) {
+    lastObservedAuthToken = authToken()
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', notifyAuthTokenListenersIfChanged)
+      document.addEventListener(
+        'visibilitychange',
+        refreshAuthTokenWhenVisible
+      )
+      authTokenPollInterval = window.setInterval(
+        notifyAuthTokenListenersIfChanged,
+        1000
+      )
+    }
+  }
+
+  return () => {
+    // Make cleanup safe to call more than once.
+    if (!authTokenListeners.delete(subscription)) return
+    if (authTokenListeners.size !== 0) return
+
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', notifyAuthTokenListenersIfChanged)
+      document.removeEventListener(
+        'visibilitychange',
+        refreshAuthTokenWhenVisible
+      )
+
+      if (authTokenPollInterval !== undefined) {
+        window.clearInterval(authTokenPollInterval)
+        authTokenPollInterval = undefined
+      }
+    }
+
+    lastObservedAuthToken = undefined
   }
 }
 
@@ -111,12 +143,12 @@ export function saveTokenCookie(token: string) {
 
   Cookies.set(AUTH_TOKEN_COOKIE_NAME, token, options)
   endIntentionalLogout()
-  notifyAuthTokenListeners()
+  notifyAuthTokenListenersIfChanged()
 }
 
 export function clearTokenCookie() {
   Cookies.remove(AUTH_TOKEN_COOKIE_NAME, COOKIE_DEFAULT_OPTIONS)
-  notifyAuthTokenListeners()
+  notifyAuthTokenListenersIfChanged()
 }
 
 export function authToken() {
