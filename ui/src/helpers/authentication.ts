@@ -68,6 +68,73 @@ export function endIntentionalLogout() {
   logoutState = { active: false }
 }
 
+const authTokenListeners = new Set<() => void>()
+
+let lastObservedAuthToken: string | undefined
+let authTokenPollInterval: number | undefined
+
+function notifyAuthTokenListenersIfChanged(): void {
+  if (authTokenListeners.size === 0) return
+
+  const currentToken = authToken()
+  if (currentToken === lastObservedAuthToken) return
+
+  lastObservedAuthToken = currentToken
+
+  for (const listener of authTokenListeners) {
+    listener()
+  }
+}
+
+function refreshAuthTokenWhenVisible(): void {
+  if (document.visibilityState === 'visible') {
+    notifyAuthTokenListenersIfChanged()
+  }
+}
+
+export function subscribeAuthToken(listener: () => void): () => void {
+  // Use a separate entry for each subscription, even if callbacks are shared.
+  const subscription = () => listener()
+  authTokenListeners.add(subscription)
+
+  if (authTokenListeners.size === 1) {
+    lastObservedAuthToken = authToken()
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', notifyAuthTokenListenersIfChanged)
+      document.addEventListener(
+        'visibilitychange',
+        refreshAuthTokenWhenVisible
+      )
+      authTokenPollInterval = window.setInterval(
+        notifyAuthTokenListenersIfChanged,
+        1000
+      )
+    }
+  }
+
+  return () => {
+    // Make cleanup safe to call more than once.
+    if (!authTokenListeners.delete(subscription)) return
+    if (authTokenListeners.size !== 0) return
+
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('focus', notifyAuthTokenListenersIfChanged)
+      document.removeEventListener(
+        'visibilitychange',
+        refreshAuthTokenWhenVisible
+      )
+
+      if (authTokenPollInterval !== undefined) {
+        window.clearInterval(authTokenPollInterval)
+        authTokenPollInterval = undefined
+      }
+    }
+
+    lastObservedAuthToken = undefined
+  }
+}
+
 export function saveTokenCookie(token: string) {
   const options = {
     ...COOKIE_DEFAULT_OPTIONS,
@@ -76,10 +143,12 @@ export function saveTokenCookie(token: string) {
 
   Cookies.set(AUTH_TOKEN_COOKIE_NAME, token, options)
   endIntentionalLogout()
+  notifyAuthTokenListenersIfChanged()
 }
 
 export function clearTokenCookie() {
   Cookies.remove(AUTH_TOKEN_COOKIE_NAME, COOKIE_DEFAULT_OPTIONS)
+  notifyAuthTokenListenersIfChanged()
 }
 
 export function authToken() {

@@ -39,3 +39,9 @@ export type SiteTranslationQuery = {
     language: Types.LanguageTranslation | null
   }
 }
+
+export type LocalizationUserPreferenceFragment = {
+  __typename: 'UserPreferences'
+  id: string
+  language: Types.LanguageTranslation | null
+}
