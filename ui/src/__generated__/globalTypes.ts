@@ -33,12 +33,14 @@ export type Album = {
   title: Scalars['String']['output']
 }
 
+/** The media inside this album */
 export type AlbumMediaArgs = {
   onlyFavorites?: InputMaybe<Scalars['Boolean']['input']>
   order?: InputMaybe<Ordering>
   paginate?: InputMaybe<Pagination>
 }
 
+/** The albums contained in this album */
 export type AlbumSubAlbumsArgs = {
   order?: InputMaybe<Ordering>
   paginate?: InputMaybe<Pagination>
@@ -72,7 +74,6 @@ export type FaceGroup = {
   label?: Maybe<Scalars['String']['output']>
 }
 
-/** A collection of faces of a particular person */
 export type FaceGroupImageFacesArgs = {
   paginate?: InputMaybe<Pagination>
 }
@@ -268,20 +269,24 @@ export type Mutation = {
   userRemoveRootAlbum?: Maybe<Album>
 }
 
+/** Authorizes a user and returns a token used to identify the new session */
 export type MutationAuthorizeUserArgs = {
   password: Scalars['String']['input']
   username: Scalars['String']['input']
 }
 
+/** Change user preferences for the logged in user */
 export type MutationChangeUserPreferencesArgs = {
   language?: InputMaybe<Scalars['String']['input']>
 }
 
+/** Merge two face groups into a single one, all ImageFaces from source will be moved to destination */
 export type MutationCombineFaceGroupsArgs = {
   destinationFaceGroupID: Scalars['ID']['input']
   sourceFaceGroupIDs: Array<Scalars['ID']['input']>
 }
 
+/** Create a new user */
 export type MutationCreateUserArgs = {
   admin: Scalars['Boolean']['input']
   password?: InputMaybe<Scalars['String']['input']>
@@ -289,74 +294,93 @@ export type MutationCreateUserArgs = {
   username: Scalars['String']['input']
 }
 
+/** Delete a share token by it's token value */
 export type MutationDeleteShareTokenArgs = {
   token: Scalars['String']['input']
 }
 
+/** Delete an existing user */
 export type MutationDeleteUserArgs = {
   id: Scalars['ID']['input']
 }
 
+/** Move a list of ImageFaces to a new face group */
 export type MutationDetachImageFacesArgs = {
   imageFaceIDs: Array<Scalars['ID']['input']>
 }
 
+/** Mark or unmark a media as being a favorite */
 export type MutationFavoriteMediaArgs = {
   favorite: Scalars['Boolean']['input']
   mediaId: Scalars['ID']['input']
 }
 
+/** Registers the initial user, can only be called if initialSetup from SiteInfo is true */
 export type MutationInitialSetupWizardArgs = {
   password: Scalars['String']['input']
   rootPath: Scalars['String']['input']
   username: Scalars['String']['input']
 }
 
+/** Move a list of ImageFaces to another face group */
 export type MutationMoveImageFacesArgs = {
   destinationFaceGroupID: Scalars['ID']['input']
   imageFaceIDs: Array<Scalars['ID']['input']>
 }
 
+/** Set a password for a token, if null is passed for the password argument, the password will be cleared */
 export type MutationProtectShareTokenArgs = {
   password?: InputMaybe<Scalars['String']['input']>
   token: Scalars['String']['input']
 }
 
+/** Reset the assigned cover photo for an album */
 export type MutationResetAlbumCoverArgs = {
   albumID: Scalars['ID']['input']
 }
 
+/** Scan a single user for new media */
 export type MutationScanUserArgs = {
   userId: Scalars['ID']['input']
 }
 
+/** Assign a cover photo to an album */
 export type MutationSetAlbumCoverArgs = {
   coverID: Scalars['ID']['input']
 }
 
+/** Set an Expiration Time for a token */
 export type MutationSetExpireShareTokenArgs = {
   expire?: InputMaybe<Scalars['Time']['input']>
   token: Scalars['String']['input']
 }
 
+/** Assign a label to a face group, set label to null to remove the current one */
 export type MutationSetFaceGroupLabelArgs = {
   faceGroupID: Scalars['ID']['input']
   label?: InputMaybe<Scalars['String']['input']>
 }
 
+/**
+ * Set how often, in seconds, the server should automatically scan for new media,
+ * a value of 0 will disable periodic scans
+ */
 export type MutationSetPeriodicScanIntervalArgs = {
   interval: Scalars['Int']['input']
 }
 
+/** Set max number of concurrent scanner jobs running at once */
 export type MutationSetScannerConcurrentWorkersArgs = {
   workers: Scalars['Int']['input']
 }
 
+/** Set an optional label for a share token */
 export type MutationSetShareTokenLabelArgs = {
   label?: InputMaybe<Scalars['String']['input']>
   token: Scalars['String']['input']
 }
 
+/** Generate share token for album */
 export type MutationShareAlbumArgs = {
   albumId: Scalars['ID']['input']
   expire?: InputMaybe<Scalars['Time']['input']>
@@ -364,6 +388,7 @@ export type MutationShareAlbumArgs = {
   password?: InputMaybe<Scalars['String']['input']>
 }
 
+/** Generate share token for media */
 export type MutationShareMediaArgs = {
   expire?: InputMaybe<Scalars['Time']['input']>
   label?: InputMaybe<Scalars['String']['input']>
@@ -371,6 +396,7 @@ export type MutationShareMediaArgs = {
   password?: InputMaybe<Scalars['String']['input']>
 }
 
+/** Update a user, fields left as `null` will not be changed */
 export type MutationUpdateUserArgs = {
   admin?: InputMaybe<Scalars['Boolean']['input']>
   id: Scalars['ID']['input']
@@ -378,11 +404,17 @@ export type MutationUpdateUserArgs = {
   username?: InputMaybe<Scalars['String']['input']>
 }
 
+/** Add a root path from where to look for media for the given user, specified by their user id. */
 export type MutationUserAddRootPathArgs = {
   id: Scalars['ID']['input']
   rootPath: Scalars['String']['input']
 }
 
+/**
+ * Remove a root path from a user, specified by the id of the user and the top album representing the root path.
+ * This album was returned when creating the path using `userAddRootPath`.
+ * A list of root paths for a particular user can be retrived from the `User.rootAlbums` path.
+ */
 export type MutationUserRemoveRootAlbumArgs = {
   albumId: Scalars['ID']['input']
   userId: Scalars['ID']['input']
@@ -483,24 +515,35 @@ export type Query = {
   user: Array<User>
 }
 
+/**
+ * Get album by id, user must own the album or be admin
+ * If valid tokenCredentials are provided, the album may be retrived without further authentication
+ */
 export type QueryAlbumArgs = {
   id: Scalars['ID']['input']
   tokenCredentials?: InputMaybe<ShareTokenCredentials>
 }
 
+/** Get a particular `FaceGroup` specified by its ID */
 export type QueryFaceGroupArgs = {
   id: Scalars['ID']['input']
 }
 
+/**
+ * Get media by id, user must own the media or be admin.
+ * If valid tokenCredentials are provided, the media may be retrived without further authentication
+ */
 export type QueryMediaArgs = {
   id: Scalars['ID']['input']
   tokenCredentials?: InputMaybe<ShareTokenCredentials>
 }
 
+/** Get a list of media by their ids, user must own the media or be admin */
 export type QueryMediaListArgs = {
   ids: Array<Scalars['ID']['input']>
 }
 
+/** List of albums owned by the logged in user. */
 export type QueryMyAlbumsArgs = {
   onlyRoot?: InputMaybe<Scalars['Boolean']['input']>
   onlyWithFavorites?: InputMaybe<Scalars['Boolean']['input']>
@@ -509,35 +552,42 @@ export type QueryMyAlbumsArgs = {
   showEmpty?: InputMaybe<Scalars['Boolean']['input']>
 }
 
+/** Get a list of `FaceGroup`s for the logged in user */
 export type QueryMyFaceGroupsArgs = {
   paginate?: InputMaybe<Pagination>
 }
 
+/** List of media owned by the logged in user */
 export type QueryMyMediaArgs = {
   order?: InputMaybe<Ordering>
   paginate?: InputMaybe<Pagination>
 }
 
+/** Get a list of media, ordered first by day, then by album if multiple media was found for the same day. */
 export type QueryMyTimelineArgs = {
   fromDate?: InputMaybe<Scalars['Time']['input']>
   onlyFavorites?: InputMaybe<Scalars['Boolean']['input']>
   paginate?: InputMaybe<Pagination>
 }
 
+/** Perform a search query on the contents of the media library */
 export type QuerySearchArgs = {
   limitAlbums?: InputMaybe<Scalars['Int']['input']>
   limitMedia?: InputMaybe<Scalars['Int']['input']>
   query: Scalars['String']['input']
 }
 
+/** Fetch a share token containing an `Album` or `Media` */
 export type QueryShareTokenArgs = {
   credentials: ShareTokenCredentials
 }
 
+/** Check if the `ShareToken` credentials are valid */
 export type QueryShareTokenValidatePasswordArgs = {
   credentials: ShareTokenCredentials
 }
 
+/** List of registered users, must be admin to call */
 export type QueryUserArgs = {
   order?: InputMaybe<Ordering>
   paginate?: InputMaybe<Pagination>
