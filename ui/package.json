@@ -33,7 +33,7 @@
   },
   "dependencies": {
     "@apollo/client": "^4.3.12",
-    "@dr.pogodin/react-helmet": "^3.3.3",
+    "@dr.pogodin/react-helmet": "^3.3.4",
     "@headlessui/react": "^2.2.10",
     "@swc/plugin-styled-components": "^18.0.6",
     "@tailwindcss/vite": "^4.3.5",
